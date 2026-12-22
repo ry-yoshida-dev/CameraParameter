@@ -1,0 +1,70 @@
+# CameraParameter
+
+## Overview
+
+`camera_parameter` holds camera calibration as arrays for photogrammetry and 3D Gaussian Splatting: intrinsics, extrinsics, and both together, for one camera or a batch of N cameras. They convert between matrices, camera models, COLMAP parameters, pixel origins, and axis conventions.
+
+- **Intrinsics**: a camera model, the image size, and the pixel origin (OpenCV's pixel center or COLMAP's pixel corner). Resizing, cropping, and changing the origin keep the model consistent.
+- **Extrinsics**: the world-to-camera rotation and translation. The rotation is a [handedness-rotation](https://github.com/ry-yoshida-dev/HandednessRotation) rotation in any representation, tagged with the `CoordinateHandedness` of [cartesian-axis-3d](https://github.com/ry-yoshida-dev/CartesianAxis3D). Changes of basis flip that tag when they reflect the frames.
+- **Camera parameters**: projection, unprojection to world rays, and decomposition of projection matrices.
+
+| Camera model | COLMAP models |
+| --- | --- |
+| `PinholeCameraModel` | SIMPLE_PINHOLE, PINHOLE, SKEWED_PINHOLE |
+| `RadialTangentialCameraModel` (OpenCV) | SIMPLE_RADIAL, RADIAL, OPENCV, FULL_OPENCV |
+| `KannalaBrandtCameraModel` (OpenCV fisheye) | OPENCV_FISHEYE, SIMPLE_RADIAL_FISHEYE, RADIAL_FISHEYE, SIMPLE_FISHEYE, FISHEYE |
+| `FieldOfViewCameraModel` | FOV |
+| `ThinPrismFisheyeCameraModel` | THIN_PRISM_FISHEYE |
+| `RadTanThinPrismFisheyeCameraModel` | RAD_TAN_THIN_PRISM_FISHEYE |
+| `DivisionCameraModel` | SIMPLE_DIVISION, DIVISION |
+| `UnifiedCameraModel` (EUCM) | EUCM |
+| `EquirectangularCameraModel` | EQUIRECTANGULAR |
+
+## Installation
+
+```bash
+pip install .
+```
+
+## Usage
+
+```python
+import numpy as np
+from rotation import Quaternion, QuaternionFormat, RotationMatrices
+
+from camera_parameter import (
+    BatchCameraParameter,
+    ColmapCameraModel,
+    CoordinateHandedness,
+    SingleCameraParameter,
+    SingleExtrinsic,
+    SingleIntrinsic,
+)
+from handedness_rotation import SingleHandedRotation
+
+# One COLMAP camera and image.
+intrinsic = SingleIntrinsic.from_colmap(
+    ColmapCameraModel.OPENCV,
+    [500.0, 500.0, 320.0, 240.0, -0.1, 0.01, 0.0, 0.0],
+    (640, 480),
+)
+extrinsic = SingleExtrinsic(
+    rotation=SingleHandedRotation(
+        rotation=Quaternion(
+            value=np.array([1.0, 0.0, 0.0, 0.0]), format=QuaternionFormat.WXYZ
+        ),
+        coordinate_handedness=CoordinateHandedness.RIGHT,
+    ),
+    translation=np.array([0.0, 0.0, 4.0]),
+)
+camera = SingleCameraParameter(intrinsic=intrinsic, extrinsic=extrinsic)
+
+pixels = camera.project([[0.1, 0.2, 0.0]]).pixels
+rays = camera.unproject(pixels)  # world rays through the pixels
+half = camera.resize((320, 240))
+
+# N cameras, vectorized.
+cameras = BatchCameraParameter.from_cameras([camera, half], RotationMatrices)
+world_to_camera = cameras.extrinsic.matrix  # (2, 4, 4)
+opengl = cameras.extrinsic.change_basis(camera_basis=np.diag([1.0, -1.0, -1.0]))
+```

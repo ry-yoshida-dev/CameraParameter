@@ -1,0 +1,23 @@
+# camera_parameter
+
+## Overview
+
+Camera models, intrinsics, extrinsics, and full camera parameters, each for one camera or a batch. Public names are re-exported from [`__init__.py`](./__init__.py).
+
+## Components
+
+| Component | Description |
+| --------- | ----------- |
+| [camera_model.py](./camera_model.py) | `CameraModel`: parameters in one array, projection through normalized coordinates and the intrinsic matrix, resizing and shifting |
+| [camera_models/](./camera_models/README.md) | Concrete camera models, from pinhole to fisheye and panorama |
+| [colmap_camera_model.py](./colmap_camera_model.py) | `ColmapCameraModel`: COLMAP's models, ids, and parameter conversion |
+| [pixel_origin.py](./pixel_origin.py) | `PixelOrigin`: pixel center (OpenCV) or pixel corner (COLMAP) at coordinate 0 |
+| [intrinsic.py](./intrinsic.py) | `Intrinsic`: camera model, image size, and pixel origin, with resizing, cropping, and fields of view |
+| [intrinsics/](./intrinsics/README.md) | `SingleIntrinsic` and `BatchIntrinsic` |
+| [extrinsic.py](./extrinsic.py) | `Extrinsic`: world-to-camera pose, its matrices, changes of basis, and world transforms |
+| [extrinsics/](./extrinsics/README.md) | `SingleExtrinsic` and `BatchExtrinsic` |
+| [camera_parameter.py](./camera_parameter.py) | `CameraParameter`: intrinsics with extrinsics, projection, rays, and projection matrices |
+| [camera_parameters/](./camera_parameters/README.md) | `SingleCameraParameter` and `BatchCameraParameter` |
+| [projected_points.py](./projected_points.py) | `ProjectedPoints`: pixels and their validity |
+| [rays.py](./rays.py) | `Rays`: origins, unit directions, and their validity |
+| [py.typed](./py.typed) | Marker declaring the package as typed for static analysers |

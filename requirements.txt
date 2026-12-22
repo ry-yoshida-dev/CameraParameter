@@ -1,0 +1,5 @@
+numpy>=2.2
+array-type @ git+https://github.com/ry-yoshida-dev/ArrayType.git
+cartesian-axis-3d @ git+https://github.com/ry-yoshida-dev/CartesianAxis3D.git
+rotation @ git+https://github.com/ry-yoshida-dev/Rotation.git
+handedness-rotation @ git+https://github.com/ry-yoshida-dev/HandednessRotation.git@v0.1.0
