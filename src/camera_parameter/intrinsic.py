@@ -9,6 +9,7 @@ import numpy.typing as npt
 from array_type import BoolArray, FloatArray, IntegerArray
 
 from .camera_model import CameraModel
+from .derivative_method import DerivativeMethod
 from .pixel_origin import PixelOrigin
 from .projected_points import ProjectedPoints
 from .projection_jacobians import ProjectionJacobians
@@ -156,7 +157,11 @@ class Intrinsic(ABC, Generic[_CameraModelT]):
         return self.camera_model.project(points)
 
     def jacobians(
-        self, points: npt.ArrayLike, relative_step: float = 1e-6
+        self,
+        points: npt.ArrayLike,
+        *,
+        method: DerivativeMethod = DerivativeMethod.ANALYTIC,
+        relative_step: float = 1e-6,
     ) -> ProjectionJacobians:
         """
         Return the derivatives of ``project`` at points of the camera frame.
@@ -167,15 +172,19 @@ class Intrinsic(ABC, Generic[_CameraModelT]):
         ----------
         points : array_like
             Camera points with shape (..., M, 3).
+        method : DerivativeMethod, default DerivativeMethod.ANALYTIC
+            How the map to normalized coordinates is differentiated.
         relative_step : float, default 1e-6
-            Relative step of the differences.
+            Relative step of central differences.
 
         Raises
         ------
         ValueError
             If ``points`` does not have shape (..., M, 3) or the step is invalid.
         """
-        return self.camera_model.jacobians(points, relative_step)
+        return self.camera_model.jacobians(
+            points, method=method, relative_step=relative_step
+        )
 
     def unproject(self, pixels: npt.ArrayLike) -> Rays:
         """

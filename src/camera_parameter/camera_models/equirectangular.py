@@ -7,6 +7,7 @@ import numpy.typing as npt
 from array_type import BoolArray, FloatArray
 
 from ..camera_model import CameraModel
+from ..lens import NormalizedDerivatives
 
 
 class EquirectangularCameraModel(CameraModel):
@@ -65,24 +66,59 @@ class EquirectangularCameraModel(CameraModel):
         )
 
     @override
-    def _normalize(self, points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        horizontal = np.hypot(points[..., 0], points[..., 2])
-        longitude = np.arctan2(points[..., 0], points[..., 2])
-        latitude = np.arctan2(-points[..., 1], horizontal)
-        is_valid = horizontal + np.abs(points[..., 1]) > np.finfo(np.float64).eps
-        return np.stack([longitude, -latitude], axis=-1), is_valid
+    def _normalize(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        del coefficients
+        x = points[..., 0]
+        y = points[..., 1]
+        z = points[..., 2]
+        horizontal = np.hypot(x, z)
+        normalized = np.empty((*horizontal.shape, 2), dtype=np.float64)
+        normalized[..., 0] = np.arctan2(x, z)
+        normalized[..., 1] = np.arctan2(y, horizontal)
+        return normalized, (horizontal > 0.0) | (y != 0.0)
 
     @override
-    def _denormalize(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
+    def _differentiate(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> NormalizedDerivatives:
+        x = points[..., 0]
+        y = points[..., 1]
+        z = points[..., 2]
+        normalized, _ = self._normalize(points, coefficients)
+        squared_horizontal = x * x + z * z
+        # Longitude is undefined at the poles, where the horizontal distance vanishes.
+        is_valid = squared_horizontal > 0.0
+        inverse_squared_horizontal = 1.0 / np.where(is_valid, squared_horizontal, 1.0)
+        inverse_squared_norm = 1.0 / np.where(is_valid, squared_horizontal + y * y, 1.0)
+        horizontal = np.sqrt(squared_horizontal)
+        # -φ = atan2(Y, h): its gradient is (h·∇Y - Y·∇h) / ρ² with ∇h = (X, 0, Z) / h.
+        slope = -y * inverse_squared_norm / np.where(is_valid, horizontal, 1.0)
+        point_jacobian = np.empty((*normalized.shape[:-1], 2, 3), dtype=np.float64)
+        point_jacobian[..., 0, 0] = z * inverse_squared_horizontal
+        point_jacobian[..., 0, 1] = 0.0
+        point_jacobian[..., 0, 2] = -x * inverse_squared_horizontal
+        point_jacobian[..., 1, 0] = slope * x
+        point_jacobian[..., 1, 1] = horizontal * inverse_squared_norm
+        point_jacobian[..., 1, 2] = slope * z
+        return NormalizedDerivatives(
+            normalized=normalized,
+            points=point_jacobian,
+            parameters=np.empty((*point_jacobian.shape[:-1], 0), dtype=np.float64),
+            is_valid=is_valid,
+        )
+
+    @override
+    def _denormalize(
+        self, normalized: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        del coefficients
         longitude = normalized[..., 0]
         latitude = -normalized[..., 1]
         cos_latitude = np.cos(latitude)
-        directions = np.stack(
-            [
-                cos_latitude * np.sin(longitude),
-                -np.sin(latitude),
-                cos_latitude * np.cos(longitude),
-            ],
-            axis=-1,
-        )
+        directions = np.empty((*longitude.shape, 3), dtype=np.float64)
+        directions[..., 0] = cos_latitude * np.sin(longitude)
+        directions[..., 1] = -np.sin(latitude)
+        directions[..., 2] = cos_latitude * np.cos(longitude)
         return directions, np.abs(latitude) <= np.pi / 2.0

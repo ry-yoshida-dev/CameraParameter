@@ -7,6 +7,7 @@ import numpy.typing as npt
 from array_type import BoolArray, FloatArray
 
 from ..camera_model import CameraModel
+from ..lens import NormalizedDerivatives, RayProjection
 
 
 class PinholeCameraModel(CameraModel):
@@ -58,33 +59,29 @@ class PinholeCameraModel(CameraModel):
         )
 
     @override
-    def _normalize(self, points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        return self._perspective_from_camera(points)
+    def _normalize(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        del coefficients
+        return RayProjection.PERSPECTIVE.project(points)
 
     @override
-    def _denormalize(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
-        directions = self._camera_from_perspective(normalized)
-        return directions, np.ones(directions.shape[:-1], dtype=np.bool_)
-
-    @override
-    def _normalized_jacobians(
-        self, points: FloatArray, relative_step: float
-    ) -> tuple[FloatArray, FloatArray, BoolArray]:
-        del relative_step
-        depth = points[..., 2]
-        is_valid = depth > 0.0
-        inverse_depth = 1.0 / np.where(is_valid, depth, 1.0)
-        zeros = np.zeros_like(depth)
-        point_derivatives = np.stack(
-            [
-                np.stack(
-                    [inverse_depth, zeros, -points[..., 0] * inverse_depth**2], axis=-1
-                ),
-                np.stack(
-                    [zeros, inverse_depth, -points[..., 1] * inverse_depth**2], axis=-1
-                ),
-            ],
-            axis=-2,
+    def _differentiate(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> NormalizedDerivatives:
+        del coefficients
+        normalized, jacobian, is_valid = RayProjection.PERSPECTIVE.differentiate(points)
+        return NormalizedDerivatives(
+            normalized=normalized,
+            points=jacobian,
+            parameters=np.empty((*jacobian.shape[:-1], 0), dtype=np.float64),
+            is_valid=is_valid,
         )
-        extra_derivatives = np.zeros((*depth.shape, 2, 0), dtype=np.float64)
-        return point_derivatives, extra_derivatives, is_valid
+
+    @override
+    def _denormalize(
+        self, normalized: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        del coefficients
+        directions = RayProjection.PERSPECTIVE.directions(normalized)
+        return directions, np.ones(directions.shape[:-1], dtype=np.bool_)

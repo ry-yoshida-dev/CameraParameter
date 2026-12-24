@@ -1,22 +1,22 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import ClassVar, Self
 
 import numpy as np
 import numpy.typing as npt
 from array_type import BoolArray, FloatArray
 
+from .derivative_method import DerivativeMethod
+from .lens import NormalizedDerivatives
 from .projected_points import ProjectedPoints
 from .projection_jacobians import ProjectionJacobians
 from .rays import Rays
 
-_NEWTON_ITERATIONS = 100
-_NEWTON_STEP_TOLERANCE = 1e-12
-_NEWTON_RESIDUAL_TOLERANCE = 1e-9
-_JACOBIAN_STEP = 1e-7
+_LINEAR_COUNT = 5
 
 
 @dataclass(frozen=True, eq=False)
@@ -38,7 +38,10 @@ class CameraModel(ABC):
     ``PixelOrigin`` chosen by the owner of the model, such as an ``Intrinsic``.
 
     Subclass this class to add a camera model: set ``EXTRA_PARAMETER_NAMES`` and
-    implement the maps to and from normalized coordinates.
+    implement the maps to and from normalized coordinates together with the exact
+    derivatives of the forward map. The maps take the model's own parameters as an
+    explicit array, so derivatives can be verified by differencing them with
+    perturbed parameters without building new models.
 
     Parameters
     ----------
@@ -58,8 +61,19 @@ class CameraModel(ABC):
     EXTRA_PARAMETER_NAMES: ClassVar[tuple[str, ...]]
     """Names of the model's own parameters, stored after the linear ones."""
 
+    _PARAMETER_INDICES: ClassVar[dict[str, int]] = {}
+    """Column of each parameter name, computed once per subclass."""
+
     parameters: FloatArray
     """Parameters with shape (..., P) in the order of ``parameter_names``."""
+
+    def __init_subclass__(cls) -> None:
+        """Index the parameter names of a subclass that defines its own."""
+        super().__init_subclass__()
+        if "EXTRA_PARAMETER_NAMES" in cls.__dict__:
+            cls._PARAMETER_INDICES = {
+                name: index for index, name in enumerate(cls.parameter_names())
+            }
 
     def __post_init__(self) -> None:
         """Validate the parameters and store a read-only float64 copy of them."""
@@ -74,9 +88,7 @@ class CameraModel(ABC):
             raise ValueError("Invalid parameters: must be finite.")
         if np.any(parameters[..., 0] <= 0.0) or np.any(parameters[..., 1] <= 0.0):
             raise ValueError("Invalid parameters: fx and fy must be positive.")
-        self._validate_extra_parameters(
-            parameters[..., len(self.LINEAR_PARAMETER_NAMES) :]
-        )
+        self._validate_extra_parameters(parameters[..., _LINEAR_COUNT:])
         parameters.setflags(write=False)
         object.__setattr__(self, "parameters", parameters)
 
@@ -110,11 +122,34 @@ class CameraModel(ABC):
         del extra_parameters
 
     @abstractmethod
-    def _normalize(self, points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        """Map camera points (..., M, 3) to normalized coordinates (..., M, 2)."""
+    def _normalize(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        """
+        Map camera points to normalized coordinates.
+
+        ``coefficients`` holds the model's own parameters with shape (..., 1, E) for
+        the model's leading shape, or perturbed copies of them; implementations read
+        every parameter from it and not from ``parameters``. Returns normalized
+        coordinates (..., M, 2) and validity (..., M).
+        """
 
     @abstractmethod
-    def _denormalize(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
+    def _differentiate(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> NormalizedDerivatives:
+        """
+        Map camera points to normalized coordinates with exact derivatives.
+
+        Takes the same arguments as ``_normalize`` and returns its values together
+        with d(normalized) / d(point) (..., M, 2, 3) and d(normalized) /
+        d(coefficients) (..., M, 2, E).
+        """
+
+    @abstractmethod
+    def _denormalize(
+        self, normalized: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
         """Map normalized coordinates (..., M, 2) to unit ray directions (..., M, 3)."""
 
     @property
@@ -150,7 +185,7 @@ class CameraModel(ABC):
     @property
     def extra_parameters(self) -> FloatArray:
         """Return the model's own parameters with shape (..., E)."""
-        return self.parameters[..., len(self.LINEAR_PARAMETER_NAMES) :]
+        return self.parameters[..., _LINEAR_COUNT:]
 
     @property
     def matrix(self) -> FloatArray:
@@ -178,10 +213,9 @@ class CameraModel(ABC):
         KeyError
             If the model has no parameter of that name.
         """
-        names = self.parameter_names()
-        if name not in names:
+        if name not in self._PARAMETER_INDICES:
             raise KeyError(f"{type(self).__name__} has no parameter {name!r}.")
-        return self.parameters[..., names.index(name)]
+        return self.parameters[..., self._PARAMETER_INDICES[name]]
 
     def with_parameters(self, parameters: npt.ArrayLike) -> Self:
         """
@@ -220,8 +254,8 @@ class CameraModel(ABC):
             If ``points`` does not have shape (..., M, 3).
         """
         point_array = self._as_points(points, 3)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            normalized, is_valid = self._normalize(point_array)
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            normalized, is_valid = self._normalize(point_array, self._coefficients)
         pixels = self._pixels_from_normalized(normalized)
         return ProjectedPoints(
             pixels=pixels, is_valid=is_valid & np.all(np.isfinite(pixels), axis=-1)
@@ -249,33 +283,39 @@ class CameraModel(ABC):
         """
         pixel_array = self._as_points(pixels, 2)
         normalized = self._normalized_from_pixels(pixel_array)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            directions, is_valid = self._denormalize(normalized)
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            directions, is_valid = self._denormalize(normalized, self._coefficients)
         return Rays(
-            origins=np.zeros_like(directions),
+            origins=np.broadcast_to(np.zeros(3), directions.shape),
             directions=directions,
             is_valid=is_valid & np.all(np.isfinite(directions), axis=-1),
         )
 
     def jacobians(
-        self, points: npt.ArrayLike, relative_step: float = 1e-6
+        self,
+        points: npt.ArrayLike,
+        *,
+        method: DerivativeMethod = DerivativeMethod.ANALYTIC,
+        relative_step: float = 1e-6,
     ) -> ProjectionJacobians:
         """
         Return the derivatives of ``project`` at points of the camera frame.
 
-        The intrinsic matrix is differentiated exactly. The map to normalized
-        coordinates is differentiated by ``_normalized_jacobians``, which takes
-        central differences unless a model overrides it with exact derivatives.
+        The intrinsic matrix is always differentiated exactly. The map to normalized
+        coordinates is differentiated as ``method`` selects: in closed form, in the
+        same pass as the projection, or by central differences for verification.
 
         Parameters
         ----------
         points : array_like
             Camera points with shape (..., M, 3), whose leading shape broadcasts with
             the model's.
+        method : DerivativeMethod, default DerivativeMethod.ANALYTIC
+            How the map to normalized coordinates is differentiated.
         relative_step : float, default 1e-6
-            Step of the differences relative to the distance of each point from the
-            camera center and to the magnitude of each parameter, and absolute below
-            unit magnitude.
+            Step of the central differences relative to the distance of each point
+            from the camera center and to the magnitude of each parameter, and
+            absolute below unit magnitude. Only ``CENTRAL_DIFFERENCE`` uses it.
 
         Returns
         -------
@@ -293,43 +333,13 @@ class CameraModel(ABC):
                 f"Invalid relative step: must be positive and finite, got {relative_step}."
             )
         point_array = self._as_points(points, 3)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            normalized, is_valid = self._normalize(point_array)
-            point_derivatives, extra_derivatives, are_derivatives_valid = (
-                self._normalized_jacobians(point_array, relative_step)
-            )
-        linear = self.matrix[..., np.newaxis, :2, :2]
-        x = normalized[..., 0]
-        y = normalized[..., 1]
-        zeros = np.zeros_like(x)
-        ones = np.ones_like(x)
-        linear_parameters = np.stack(
-            [
-                np.stack([x, zeros, ones, zeros, y], axis=-1),
-                np.stack([zeros, y, zeros, ones, zeros], axis=-1),
-            ],
-            axis=-2,
-        )
-        point_jacobians = linear @ point_derivatives
-        extra_jacobians = linear @ extra_derivatives
-        leading = np.broadcast_shapes(
-            linear_parameters.shape[:-1], extra_jacobians.shape[:-1]
-        )
-        parameter_jacobians = np.concatenate(
-            [
-                np.broadcast_to(linear_parameters, (*leading, 5)),
-                np.broadcast_to(extra_jacobians, (*leading, extra_jacobians.shape[-1])),
-            ],
-            axis=-1,
-        )
-        return ProjectionJacobians(
-            points=point_jacobians,
-            parameters=parameter_jacobians,
-            is_valid=is_valid
-            & are_derivatives_valid
-            & np.all(np.isfinite(point_jacobians), axis=(-2, -1))
-            & np.all(np.isfinite(parameter_jacobians), axis=(-2, -1)),
-        )
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            match method:
+                case DerivativeMethod.ANALYTIC:
+                    derivatives = self._differentiate(point_array, self._coefficients)
+                case DerivativeMethod.CENTRAL_DIFFERENCE:
+                    derivatives = self._central_differences(point_array, relative_step)
+            return self._pixel_jacobians(derivatives)
 
     def scale(self, x_factor: npt.ArrayLike, y_factor: npt.ArrayLike) -> Self:
         """
@@ -377,86 +387,133 @@ class CameraModel(ABC):
         parameters[..., 3] += np.asarray(y_offset, dtype=np.float64)
         return self.with_parameters(parameters)
 
-    def _normalized_jacobians(
-        self, points: FloatArray, relative_step: float
-    ) -> tuple[FloatArray, FloatArray, BoolArray]:
-        """
-        Differentiate ``_normalize`` by central differences.
+    @cached_property
+    def _coefficients(self) -> FloatArray:
+        """Return the model's own parameters with shape (..., 1, E), to broadcast over points."""
+        return self.parameters[..., np.newaxis, _LINEAR_COUNT:]
 
-        Returns d(normalized) / d(point) with shape (..., M, 2, 3), d(normalized) /
-        d(extra parameters) with shape (..., M, 2, E), and whether every sampled
-        point was valid. A parameter whose step would leave the model's valid range
-        is differenced on one side. Models override this with exact derivatives.
+    def _linear_column(self, index: int) -> FloatArray:
+        """Return one linear parameter with shape (..., 1), to broadcast over points."""
+        return self.parameters[..., np.newaxis, index]
+
+    def _pixel_jacobians(
+        self, derivatives: NormalizedDerivatives
+    ) -> ProjectionJacobians:
         """
-        normalized, is_valid = self._normalize(points)
-        steps = relative_step * np.maximum(np.linalg.norm(points, axis=-1), 1.0)
-        point_columns: list[FloatArray] = []
-        for axis in range(3):
-            offset = np.zeros_like(points)
-            offset[..., axis] = steps
-            plus, is_plus_valid = self._normalize(points + offset)
-            minus, is_minus_valid = self._normalize(points - offset)
-            point_columns.append((plus - minus) / (2.0 * steps[..., np.newaxis]))
-            is_valid = is_valid & is_plus_valid & is_minus_valid
-        extra_columns: list[FloatArray] = []
-        offset_index = len(self.LINEAR_PARAMETER_NAMES)
-        for index in range(len(self.EXTRA_PARAMETER_NAMES)):
-            column = offset_index + index
-            step = relative_step * np.maximum(np.abs(self.parameters[..., column]), 1.0)
-            plus_model = self._shifted(column, step)
-            minus_model = self._shifted(column, -step)
-            if plus_model is None and minus_model is None:
-                raise ValueError(
-                    f"Cannot differentiate {type(self).__name__} with respect to "
-                    + f"{self.EXTRA_PARAMETER_NAMES[index]}: every step leaves its valid range."
-                )
-            plus, is_plus_valid = (
-                (normalized, is_valid)
-                if plus_model is None
-                else plus_model._normalize(points)
-            )
-            minus, is_minus_valid = (
-                (normalized, is_valid)
-                if minus_model is None
-                else minus_model._normalize(points)
-            )
-            width = step if plus_model is None or minus_model is None else 2.0 * step
-            extra_columns.append((plus - minus) / width[..., np.newaxis, np.newaxis])
-            is_valid = is_valid & is_plus_valid & is_minus_valid
-        point_derivatives = np.stack(point_columns, axis=-1)
-        extra_derivatives = (
-            np.stack(extra_columns, axis=-1)
-            if extra_columns
-            else np.zeros((*normalized.shape, 0), dtype=np.float64)
+        Chain the derivatives of normalized coordinates with the intrinsic matrix.
+
+        K is upper triangular, so each pixel row is a combination of at most two
+        normalized rows, written directly into preallocated arrays.
+        """
+        normalized = derivatives.normalized
+        normalized_points = derivatives.points
+        normalized_parameters = derivatives.parameters
+        fx = self._linear_column(0)[..., np.newaxis]
+        fy = self._linear_column(1)[..., np.newaxis]
+        skew = self._linear_column(4)[..., np.newaxis]
+        is_skewed = bool(np.any(np.not_equal(self.skew, 0.0)))
+        shape = np.broadcast_shapes(normalized.shape[:-1], fx.shape[:-1])
+        point_jacobians = np.empty((*shape, 2, 3), dtype=np.float64)
+        point_jacobians[..., 0, :] = fx * normalized_points[..., 0, :]
+        if is_skewed:
+            point_jacobians[..., 0, :] += skew * normalized_points[..., 1, :]
+        point_jacobians[..., 1, :] = fy * normalized_points[..., 1, :]
+        count = len(self.EXTRA_PARAMETER_NAMES)
+        parameter_jacobians = np.zeros(
+            (*shape, 2, _LINEAR_COUNT + count), dtype=np.float64
         )
-        return point_derivatives, extra_derivatives, is_valid
+        parameter_jacobians[..., 0, 0] = normalized[..., 0]
+        parameter_jacobians[..., 0, 2] = 1.0
+        parameter_jacobians[..., 0, 4] = normalized[..., 1]
+        parameter_jacobians[..., 1, 1] = normalized[..., 1]
+        parameter_jacobians[..., 1, 3] = 1.0
+        if count > 0:
+            parameter_jacobians[..., 0, _LINEAR_COUNT:] = (
+                fx * normalized_parameters[..., 0, :]
+            )
+            if is_skewed:
+                parameter_jacobians[..., 0, _LINEAR_COUNT:] += (
+                    skew * normalized_parameters[..., 1, :]
+                )
+            parameter_jacobians[..., 1, _LINEAR_COUNT:] = (
+                fy * normalized_parameters[..., 1, :]
+            )
+        is_valid = (
+            derivatives.is_valid
+            & np.isfinite(normalized).all(axis=-1)
+            & np.isfinite(point_jacobians).all(axis=(-2, -1))
+            & np.isfinite(parameter_jacobians[..., _LINEAR_COUNT:]).all(axis=(-2, -1))
+        )
+        return ProjectionJacobians(
+            points=point_jacobians,
+            parameters=parameter_jacobians,
+            is_valid=is_valid,
+        )
 
-    def _shifted(self, column: int, step: FloatArray) -> Self | None:
-        """Return the model with ``step`` added to one parameter, or None if invalid."""
-        parameters = np.array(self.parameters)
-        parameters[..., column] += step
-        try:
-            return self.with_parameters(parameters)
-        except ValueError:
-            return None
+    def _central_differences(
+        self, points: FloatArray, relative_step: float
+    ) -> NormalizedDerivatives:
+        """
+        Differentiate ``_normalize`` by central differences of its pure math.
 
-    def _column(self, name: str) -> FloatArray:
-        """Return one parameter with a trailing axis, to broadcast over M points."""
-        return self.parameter(name)[..., np.newaxis]
+        Points and parameters are perturbed as arrays, so no model is built or
+        validated per step. A point counts as valid only where every sample is.
+        """
+        coefficients = self._coefficients
+        normalized, is_valid = self._normalize(points, coefficients)
+        shape = normalized.shape[:-1]
+        steps = relative_step * np.maximum(np.linalg.norm(points, axis=-1), 1.0)
+        point_derivatives = np.empty((*shape, 2, 3), dtype=np.float64)
+        for axis in range(3):
+            shifted = np.array(points)
+            shifted[..., axis] += steps
+            plus, is_plus_valid = self._normalize(shifted, coefficients)
+            shifted[..., axis] = points[..., axis] - steps
+            minus, is_minus_valid = self._normalize(shifted, coefficients)
+            point_derivatives[..., axis] = (plus - minus) / (
+                2.0 * steps[..., np.newaxis]
+            )
+            is_valid = is_valid & is_plus_valid & is_minus_valid
+        count = len(self.EXTRA_PARAMETER_NAMES)
+        parameter_derivatives = np.empty((*shape, 2, count), dtype=np.float64)
+        for index in range(count):
+            step = relative_step * np.maximum(np.abs(coefficients[..., index]), 1.0)
+            shifted = np.array(coefficients)
+            shifted[..., index] += step
+            plus, is_plus_valid = self._normalize(points, shifted)
+            shifted[..., index] = coefficients[..., index] - step
+            minus, is_minus_valid = self._normalize(points, shifted)
+            parameter_derivatives[..., index] = (plus - minus) / (
+                2.0 * step[..., np.newaxis]
+            )
+            is_valid = is_valid & is_plus_valid & is_minus_valid
+        return NormalizedDerivatives(
+            normalized=normalized,
+            points=point_derivatives,
+            parameters=parameter_derivatives,
+            is_valid=is_valid,
+        )
 
     def _pixels_from_normalized(self, normalized: FloatArray) -> FloatArray:
         x = normalized[..., 0]
         y = normalized[..., 1]
-        pixel_x = self._column("fx") * x + self._column("skew") * y + self._column("cx")
-        pixel_y = self._column("fy") * y + self._column("cy")
-        return np.stack([pixel_x, pixel_y], axis=-1)
+        pixel_x = self._linear_column(0) * x + self._linear_column(2)
+        if np.any(np.not_equal(self.skew, 0.0)):
+            pixel_x = pixel_x + self._linear_column(4) * y
+        pixels = np.empty((*pixel_x.shape, 2), dtype=np.float64)
+        pixels[..., 0] = pixel_x
+        pixels[..., 1] = self._linear_column(1) * y + self._linear_column(3)
+        return pixels
 
     def _normalized_from_pixels(self, pixels: FloatArray) -> FloatArray:
-        y = (pixels[..., 1] - self._column("cy")) / self._column("fy")
-        x = (
-            pixels[..., 0] - self._column("cx") - self._column("skew") * y
-        ) / self._column("fx")
-        return np.stack([x, y], axis=-1)
+        y = (pixels[..., 1] - self._linear_column(3)) / self._linear_column(1)
+        shifted_x = pixels[..., 0] - self._linear_column(2)
+        if np.any(np.not_equal(self.skew, 0.0)):
+            shifted_x = shifted_x - self._linear_column(4) * y
+        normalized = np.empty((*y.shape, 2), dtype=np.float64)
+        normalized[..., 0] = shifted_x / self._linear_column(0)
+        normalized[..., 1] = y
+        return normalized
 
     @staticmethod
     def linear_parameters_from_matrix(matrix: npt.ArrayLike) -> FloatArray:
@@ -517,94 +574,3 @@ class CameraModel(ABC):
     def _unit_vectors(vectors: FloatArray) -> FloatArray:
         """Return ``vectors`` divided by their lengths along the last axis."""
         return vectors / np.sqrt(np.sum(vectors * vectors, axis=-1, keepdims=True))
-
-    @staticmethod
-    def _perspective_from_camera(points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        """Divide by depth; points at or behind the camera plane are invalid."""
-        depth = points[..., 2]
-        is_valid = depth > 0.0
-        safe_depth = np.where(is_valid, depth, 1.0)
-        return points[..., :2] / safe_depth[..., np.newaxis], is_valid
-
-    @staticmethod
-    def _camera_from_perspective(normalized: FloatArray) -> FloatArray:
-        """Return unit directions through normalized coordinates on the plane z = 1."""
-        directions = np.concatenate(
-            [normalized, np.ones((*normalized.shape[:-1], 1), dtype=np.float64)],
-            axis=-1,
-        )
-        return CameraModel._unit_vectors(directions)
-
-    @staticmethod
-    def _fisheye_from_camera(points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        """
-        Scale the direction toward each point to the length of its angle from +Z.
-
-        Unlike perspective division, this covers directions beyond 90 degrees from
-        the viewing direction.
-        """
-        radius = np.hypot(points[..., 0], points[..., 1])
-        theta = np.arctan2(radius, points[..., 2])
-        is_off_axis = radius > np.finfo(np.float64).eps
-        factor = np.where(is_off_axis, theta / np.where(is_off_axis, radius, 1.0), 0.0)
-        is_valid = is_off_axis | (points[..., 2] > 0.0)
-        return points[..., :2] * factor[..., np.newaxis], is_valid
-
-    @staticmethod
-    def _camera_from_fisheye(normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
-        """Invert ``_fisheye_from_camera``; angles beyond π are invalid."""
-        theta = np.sqrt(np.sum(normalized * normalized, axis=-1))
-        is_off_axis = theta > np.finfo(np.float64).eps
-        factor = np.where(
-            is_off_axis, np.sin(theta) / np.where(is_off_axis, theta, 1.0), 1.0
-        )
-        directions = np.concatenate(
-            [normalized * factor[..., np.newaxis], np.cos(theta)[..., np.newaxis]],
-            axis=-1,
-        )
-        return directions, theta <= np.pi
-
-    @staticmethod
-    def _invert_distortion(
-        targets: FloatArray, distort: Callable[[FloatArray], FloatArray]
-    ) -> tuple[FloatArray, BoolArray]:
-        """
-        Solve ``distort(x) = targets`` for x by Newton's method, starting at ``targets``.
-
-        The Jacobian is taken by central differences, so any distortion function
-        can be inverted. Returns the solutions and whether each one converged.
-        """
-        solutions = np.array(targets, dtype=np.float64)
-        step_x = np.array([_JACOBIAN_STEP, 0.0])
-        step_y = np.array([0.0, _JACOBIAN_STEP])
-        for _ in range(_NEWTON_ITERATIONS):
-            residuals = distort(solutions) - targets
-            column_x = (distort(solutions + step_x) - distort(solutions - step_x)) / (
-                2.0 * _JACOBIAN_STEP
-            )
-            column_y = (distort(solutions + step_y) - distort(solutions - step_y)) / (
-                2.0 * _JACOBIAN_STEP
-            )
-            determinant = (
-                column_x[..., 0] * column_y[..., 1]
-                - column_y[..., 0] * column_x[..., 1]
-            )
-            safe_determinant = np.where(np.abs(determinant) > 0.0, determinant, 1.0)
-            step = (
-                np.stack(
-                    [
-                        column_y[..., 1] * residuals[..., 0]
-                        - column_y[..., 0] * residuals[..., 1],
-                        column_x[..., 0] * residuals[..., 1]
-                        - column_x[..., 1] * residuals[..., 0],
-                    ],
-                    axis=-1,
-                )
-                / safe_determinant[..., np.newaxis]
-            )
-            solutions = solutions - step
-            if not np.any(np.abs(step) > _NEWTON_STEP_TOLERANCE):
-                break
-        residuals = distort(solutions) - targets
-        residual_norms = np.sqrt(np.sum(residuals * residuals, axis=-1))
-        return solutions, residual_norms <= _NEWTON_RESIDUAL_TOLERANCE

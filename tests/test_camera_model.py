@@ -114,18 +114,14 @@ class TestKnownValues:
             unified.project(camera_points).pixels, pinhole.project(camera_points).pixels
         )
 
-    def test_field_of_view_series_matches_closed_form(self) -> None:
-        """The series branches near zero radius and zero omega agree with the closed form."""
+    def test_field_of_view_formula(self) -> None:
+        """Distortion matches atan(2r·tan(ω/2)) / ω written out."""
         model = FieldOfViewCameraModel.create(fx=1.0, fy=1.0, cx=0.0, cy=0.0, omega=0.8)
-        near = model.distort(np.array([[0.009, 0.0], [0.011, 0.0]]))
+        distorted = model.distort(np.array([[0.009, 0.0], [0.011, 0.0]]))
         expected = [
             math.atan(2.0 * radius * math.tan(0.4)) / 0.8 for radius in (0.009, 0.011)
         ]
-        np.testing.assert_allclose(near[:, 0], expected, rtol=1e-8)
-        tiny = FieldOfViewCameraModel.create(fx=1.0, fy=1.0, cx=0.0, cy=0.0, omega=1e-3)
-        np.testing.assert_allclose(
-            tiny.distort(np.array([[0.5, 0.0]])), [[0.5, 0.0]], atol=1e-6
-        )
+        np.testing.assert_allclose(distorted[:, 0], expected, rtol=1e-15)
 
 
 class TestParameters:

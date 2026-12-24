@@ -11,11 +11,12 @@ from cartesian_axis import CoordinateHandedness
 from rotation import SpecialOrthogonalMatrix
 
 from .camera_model import CameraModel
+from .derivative_method import DerivativeMethod
 from .extrinsic import Extrinsic
 from .intrinsic import Intrinsic
 from .pixel_origin import PixelOrigin
+from .posed_projection_jacobians import PosedProjectionJacobians
 from .projected_points import ProjectedPoints
-from .projection_jacobians import ProjectionJacobians
 from .rays import Rays
 
 
@@ -85,36 +86,63 @@ class CameraParameter[I: Intrinsic[CameraModel], E: Extrinsic](ABC):
         return self.intrinsic.project(self.extrinsic.transform_points(points))
 
     def jacobians(
-        self, points: npt.ArrayLike, relative_step: float = 1e-6
-    ) -> ProjectionJacobians:
+        self,
+        points: npt.ArrayLike,
+        *,
+        method: DerivativeMethod = DerivativeMethod.ANALYTIC,
+        relative_step: float = 1e-6,
+    ) -> PosedProjectionJacobians:
         """
         Return the derivatives of ``project`` at world points.
 
         The derivatives with respect to the points are taken in the world frame,
         ``J_camera @ R``; those with respect to the camera model parameters are
-        those of ``CameraModel.jacobians`` at the camera points.
+        those of ``CameraModel.jacobians`` at the camera points. The pose block is
+        exact for either method: ``J_camera`` for the translation and
+        ``J_camera @ (-[R·X]×)`` for a left perturbation of the rotation.
 
         Parameters
         ----------
         points : array_like
             World points with shape (..., M, 3).
+        method : DerivativeMethod, default DerivativeMethod.ANALYTIC
+            How the camera model's map to normalized coordinates is differentiated.
         relative_step : float, default 1e-6
-            Step of the differences relative to the distance of each point from the
-            camera center and to the magnitude of each parameter.
+            Relative step of central differences.
 
         Raises
         ------
         ValueError
             If ``points`` does not have shape (..., M, 3) or the step is invalid.
         """
+        rotation_matrix = self.extrinsic.rotation_matrix
         camera = self.intrinsic.jacobians(
-            self.extrinsic.transform_points(points), relative_step
+            self.extrinsic.transform_points(points),
+            method=method,
+            relative_step=relative_step,
         )
-        return ProjectionJacobians(
-            points=camera.points
-            @ self.extrinsic.rotation_matrix[..., np.newaxis, :, :],
+        rotated = np.asarray(points, dtype=np.float64) @ np.swapaxes(
+            rotation_matrix, -1, -2
+        )
+        camera_points = camera.points
+        leading = camera_points.shape[:-2]
+        world_points = (
+            camera_points.reshape((*leading[:-1], -1, 3)) @ rotation_matrix
+        ).reshape(camera_points.shape)
+        # Row i of J·(-[v]×) is v × J_i, for v = R·X.
+        v_x = rotated[..., 0, np.newaxis]
+        v_y = rotated[..., 1, np.newaxis]
+        v_z = rotated[..., 2, np.newaxis]
+        rotation = np.empty_like(camera_points)
+        rotation[..., 0] = v_y * camera_points[..., 2] - v_z * camera_points[..., 1]
+        rotation[..., 1] = v_z * camera_points[..., 0] - v_x * camera_points[..., 2]
+        rotation[..., 2] = v_x * camera_points[..., 1] - v_y * camera_points[..., 0]
+        return PosedProjectionJacobians(
+            points=world_points,
             parameters=camera.parameters,
             is_valid=camera.is_valid,
+            rotation=rotation,
+            translation=camera_points,
         )
 
     def depths(self, points: npt.ArrayLike) -> FloatArray:

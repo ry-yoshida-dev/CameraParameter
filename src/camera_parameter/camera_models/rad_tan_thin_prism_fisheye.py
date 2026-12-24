@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import cached_property
 from typing import ClassVar, Self, override
 
 import numpy as np
@@ -7,6 +8,13 @@ import numpy.typing as npt
 from array_type import BoolArray, FloatArray
 
 from ..camera_model import CameraModel
+from ..lens import (
+    DistortedProjection,
+    NormalizedDerivatives,
+    RadialTangentialDistortion,
+    RayProjection,
+    TangentialInput,
+)
 
 
 class RadTanThinPrismFisheyeCameraModel(CameraModel):
@@ -37,6 +45,19 @@ class RadTanThinPrismFisheyeCameraModel(CameraModel):
         "s2",
         "s3",
     )
+
+    _LENS: ClassVar[DistortedProjection] = DistortedProjection(
+        RayProjection.EQUIDISTANT,
+        RadialTangentialDistortion.from_names(
+            EXTRA_PARAMETER_NAMES,
+            numerator=("k0", "k1", "k2", "k3", "k4", "k5"),
+            tangential=("p1", "p0"),
+            prism_x=("s0", "s1"),
+            prism_y=("s2", "s3"),
+            tangential_input=TangentialInput.RADIALLY_DISTORTED,
+        ),
+    )
+    """Equidistant angle coordinates, the radial polynomial, then tangential terms."""
 
     @classmethod
     def create(
@@ -115,38 +136,27 @@ class RadTanThinPrismFisheyeCameraModel(CameraModel):
         FloatArray
             Distorted coordinates with shape (..., M, 2).
         """
-        theta2 = np.sum(normalized * normalized, axis=-1)
-        polynomial = np.zeros_like(theta2)
-        for name in ("k5", "k4", "k3", "k2", "k1", "k0"):
-            polynomial = theta2 * (self._column(name) + polynomial)
-        x = normalized[..., 0] * (1.0 + polynomial)
-        y = normalized[..., 1] * (1.0 + polynomial)
-        r2 = x * x + y * y
-        p0 = self._column("p0")
-        p1 = self._column("p1")
-        distorted_x = (
-            x
-            + 2.0 * p1 * x * y
-            + p0 * (r2 + 2.0 * x * x)
-            + self._column("s0") * r2
-            + self._column("s1") * r2 * r2
-        )
-        distorted_y = (
-            y
-            + 2.0 * p0 * x * y
-            + p1 * (r2 + 2.0 * y * y)
-            + self._column("s2") * r2
-            + self._column("s3") * r2 * r2
-        )
-        return np.stack([distorted_x, distorted_y], axis=-1)
+        return self._LENS.distortion.distort(normalized, self._coefficients)
+
+    @cached_property
+    def _radius_limit(self) -> FloatArray:
+        """Return the radius limit of the invertible domain with shape (..., 1)."""
+        return self._LENS.radius_limit(self.extra_parameters)[..., np.newaxis]
 
     @override
-    def _normalize(self, points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        angles, is_valid = self._fisheye_from_camera(points)
-        return self.distort(angles), is_valid
+    def _normalize(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        return self._LENS.normalize(points, coefficients, self._radius_limit)
 
     @override
-    def _denormalize(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
-        angles, is_converged = self._invert_distortion(normalized, self.distort)
-        directions, is_in_range = self._camera_from_fisheye(angles)
-        return directions, is_converged & is_in_range
+    def _differentiate(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> NormalizedDerivatives:
+        return self._LENS.differentiate(points, coefficients, self._radius_limit)
+
+    @override
+    def _denormalize(
+        self, normalized: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        return self._LENS.denormalize(normalized, coefficients, self._radius_limit)

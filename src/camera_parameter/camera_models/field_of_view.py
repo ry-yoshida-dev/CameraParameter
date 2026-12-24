@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import cached_property
 from typing import ClassVar, Self, override
 
 import numpy as np
@@ -7,9 +8,12 @@ import numpy.typing as npt
 from array_type import BoolArray, FloatArray
 
 from ..camera_model import CameraModel
-
-# Below this squared value, closed forms lose precision and their Taylor series are used.
-_SERIES_THRESHOLD = 1e-4
+from ..lens import (
+    DistortedProjection,
+    FieldOfViewDistortion,
+    NormalizedDerivatives,
+    RayProjection,
+)
 
 
 class FieldOfViewCameraModel(CameraModel):
@@ -18,10 +22,17 @@ class FieldOfViewCameraModel(CameraModel):
 
     Normalized coordinates at radius r move to radius ``atan(2·r·tan(ω/2)) / ω``
     along the same direction. This is COLMAP's FOV, and ``omega`` must lie in
-    [0, π). Unprojection is closed-form; radii at or beyond ``π / (2ω)`` are invalid.
+    [0, π). Projection, unprojection, and their derivatives are closed-form and exact
+    at the principal point and at ω = 0; radii at or beyond ``π / (2ω)`` are invalid.
     """
 
     EXTRA_PARAMETER_NAMES: ClassVar[tuple[str, ...]] = ("omega",)
+
+    _LENS: ClassVar[DistortedProjection] = DistortedProjection(
+        RayProjection.PERSPECTIVE,
+        FieldOfViewDistortion(omega=EXTRA_PARAMETER_NAMES.index("omega")),
+    )
+    """Perspective division followed by the field-of-view distortion."""
 
     @classmethod
     def create(
@@ -73,26 +84,7 @@ class FieldOfViewCameraModel(CameraModel):
         FloatArray
             Distorted normalized coordinates with shape (..., M, 2).
         """
-        omega = self._column("omega")
-        radius2 = np.sum(normalized * normalized, axis=-1)
-        radius = np.sqrt(radius2)
-        tangent = np.tan(omega / 2.0)
-        safe_omega = np.where(omega > 0.0, omega, 1.0)
-        safe_radius = np.where(radius > 0.0, radius, 1.0)
-        exact = np.arctan(2.0 * safe_radius * tangent) / (safe_radius * safe_omega)
-        small_radius = (
-            2.0
-            * tangent
-            * (3.0 - 4.0 * radius2 * tangent * tangent)
-            / (3.0 * safe_omega)
-        )
-        small_omega = 1.0 + omega * omega / 12.0 - omega * omega * radius2 / 3.0
-        factor = np.where(
-            omega * omega < _SERIES_THRESHOLD,
-            small_omega,
-            np.where(radius2 < _SERIES_THRESHOLD, small_radius, exact),
-        )
-        return normalized * factor[..., np.newaxis]
+        return self._LENS.distortion.distort(normalized, self._coefficients)
 
     def undistort(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
         """
@@ -109,31 +101,29 @@ class FieldOfViewCameraModel(CameraModel):
             Undistorted coordinates with shape (..., M, 2), and whether each radius
             lies below ``π / (2ω)``.
         """
-        omega = self._column("omega")
-        radius2 = np.sum(normalized * normalized, axis=-1)
-        radius = np.sqrt(radius2)
-        tangent = np.tan(omega / 2.0)
-        safe_tangent = np.where(tangent > 0.0, tangent, 1.0)
-        safe_radius = np.where(radius > 0.0, radius, 1.0)
-        exact = np.tan(safe_radius * omega) / (2.0 * safe_radius * safe_tangent)
-        small_radius = (
-            omega / (2.0 * safe_tangent) * (1.0 + radius2 * omega * omega / 3.0)
+        return self._LENS.distortion.undistort(
+            normalized, self._coefficients, self._radius_limit
         )
-        small_omega = 1.0 + omega * omega * (radius2 / 3.0 - 1.0 / 12.0)
-        factor = np.where(
-            omega * omega < _SERIES_THRESHOLD,
-            small_omega,
-            np.where(radius2 < _SERIES_THRESHOLD, small_radius, exact),
-        )
-        is_valid = radius * omega < np.pi / 2.0
-        return normalized * factor[..., np.newaxis], is_valid
+
+    @cached_property
+    def _radius_limit(self) -> FloatArray:
+        """Return the radius limit of the invertible domain with shape (..., 1)."""
+        return self._LENS.radius_limit(self.extra_parameters)[..., np.newaxis]
 
     @override
-    def _normalize(self, points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        normalized, is_valid = self._perspective_from_camera(points)
-        return self.distort(normalized), is_valid
+    def _normalize(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        return self._LENS.normalize(points, coefficients, self._radius_limit)
 
     @override
-    def _denormalize(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
-        undistorted, is_valid = self.undistort(normalized)
-        return self._camera_from_perspective(undistorted), is_valid
+    def _differentiate(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> NormalizedDerivatives:
+        return self._LENS.differentiate(points, coefficients, self._radius_limit)
+
+    @override
+    def _denormalize(
+        self, normalized: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        return self._LENS.denormalize(normalized, coefficients, self._radius_limit)

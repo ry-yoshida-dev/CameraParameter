@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import cached_property
 from typing import ClassVar, Self, override
 
 import numpy as np
@@ -7,6 +8,12 @@ import numpy.typing as npt
 from array_type import BoolArray, FloatArray
 
 from ..camera_model import CameraModel
+from ..lens import (
+    DistortedProjection,
+    NormalizedDerivatives,
+    RadialTangentialDistortion,
+    RayProjection,
+)
 
 _OPENCV_COEFFICIENT_COUNTS = (4, 5, 8, 12, 14)
 
@@ -24,8 +31,10 @@ class RadialTangentialCameraModel(CameraModel):
     with ``q = (1 + k1·r2 + k2·r2² + k3·r2³) / (1 + k4·r2 + k5·r2² + k6·r2³)``. The
     parameters after the linear ones follow OpenCV's order of distortion
     coefficients. This covers COLMAP's SIMPLE_RADIAL, RADIAL, OPENCV, and FULL_OPENCV
-    with the unused coefficients at zero. Unprojection inverts the distortion by
-    Newton's method; rays where it does not converge are invalid.
+    with the unused coefficients at zero. Projection is valid inside the radius where
+    the radial map stops increasing or the denominator vanishes. Unprojection solves
+    the radial map by a safeguarded scalar Newton and refines tangential and prism
+    terms by a damped 2D Newton; pixels whose residual does not vanish are invalid.
     """
 
     EXTRA_PARAMETER_NAMES: ClassVar[tuple[str, ...]] = (
@@ -42,6 +51,19 @@ class RadialTangentialCameraModel(CameraModel):
         "s3",
         "s4",
     )
+
+    _LENS: ClassVar[DistortedProjection] = DistortedProjection(
+        RayProjection.PERSPECTIVE,
+        RadialTangentialDistortion.from_names(
+            EXTRA_PARAMETER_NAMES,
+            numerator=("k1", "k2", "k3"),
+            denominator=("k4", "k5", "k6"),
+            tangential=("p1", "p2"),
+            prism_x=("s1", "s2"),
+            prism_y=("s3", "s4"),
+        ),
+    )
+    """Perspective division followed by OpenCV's distortion."""
 
     @classmethod
     def create(
@@ -166,50 +188,29 @@ class RadialTangentialCameraModel(CameraModel):
         Returns
         -------
         FloatArray
-            Distorted normalized coordinates with shape (..., M, 2).
+            Distorted coordinates with shape (..., M, 2).
         """
-        x = normalized[..., 0]
-        y = normalized[..., 1]
-        r2 = x * x + y * y
-        r4 = r2 * r2
-        r6 = r4 * r2
-        numerator = (
-            1.0
-            + self._column("k1") * r2
-            + self._column("k2") * r4
-            + self._column("k3") * r6
-        )
-        denominator = (
-            1.0
-            + self._column("k4") * r2
-            + self._column("k5") * r4
-            + self._column("k6") * r6
-        )
-        radial = numerator / denominator
-        p1 = self._column("p1")
-        p2 = self._column("p2")
-        distorted_x = (
-            x * radial
-            + 2.0 * p1 * x * y
-            + p2 * (r2 + 2.0 * x * x)
-            + self._column("s1") * r2
-            + self._column("s2") * r4
-        )
-        distorted_y = (
-            y * radial
-            + p1 * (r2 + 2.0 * y * y)
-            + 2.0 * p2 * x * y
-            + self._column("s3") * r2
-            + self._column("s4") * r4
-        )
-        return np.stack([distorted_x, distorted_y], axis=-1)
+        return self._LENS.distortion.distort(normalized, self._coefficients)
+
+    @cached_property
+    def _radius_limit(self) -> FloatArray:
+        """Return the radius limit of the invertible domain with shape (..., 1)."""
+        return self._LENS.radius_limit(self.extra_parameters)[..., np.newaxis]
 
     @override
-    def _normalize(self, points: FloatArray) -> tuple[FloatArray, BoolArray]:
-        normalized, is_valid = self._perspective_from_camera(points)
-        return self.distort(normalized), is_valid
+    def _normalize(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        return self._LENS.normalize(points, coefficients, self._radius_limit)
 
     @override
-    def _denormalize(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
-        undistorted, is_converged = self._invert_distortion(normalized, self.distort)
-        return self._camera_from_perspective(undistorted), is_converged
+    def _differentiate(
+        self, points: FloatArray, coefficients: FloatArray
+    ) -> NormalizedDerivatives:
+        return self._LENS.differentiate(points, coefficients, self._radius_limit)
+
+    @override
+    def _denormalize(
+        self, normalized: FloatArray, coefficients: FloatArray
+    ) -> tuple[FloatArray, BoolArray]:
+        return self._LENS.denormalize(normalized, coefficients, self._radius_limit)
