@@ -64,6 +64,9 @@ class CameraModel(ABC):
     _PARAMETER_INDICES: ClassVar[dict[str, int]] = {}
     """Column of each parameter name, computed once per subclass."""
 
+    EXTRA_PARAMETER_REQUIREMENT: ClassVar[str] = ""
+    """Condition on the model's own parameters, stated in validation errors."""
+
     parameters: FloatArray
     """Parameters with shape (..., P) in the order of ``parameter_names``."""
 
@@ -78,19 +81,53 @@ class CameraModel(ABC):
     def __post_init__(self) -> None:
         """Validate the parameters and store a read-only float64 copy of them."""
         parameters = np.array(self.parameters, dtype=np.float64, copy=True)
-        expected = len(self.parameter_names())
-        if parameters.ndim == 0 or parameters.shape[-1] != expected:
+        if not np.all(self.parameter_validity(parameters)):
+            requirements = "every parameter must be finite and fx and fy positive"
+            if self.EXTRA_PARAMETER_REQUIREMENT:
+                requirements += f"; {self.EXTRA_PARAMETER_REQUIREMENT}"
             raise ValueError(
-                f"Invalid parameters for {type(self).__name__}: must have shape (..., {expected}) "
-                + f"for {', '.join(self.parameter_names())}, got shape {parameters.shape}."
+                f"Invalid parameters for {type(self).__name__}: {requirements}."
             )
-        if not np.all(np.isfinite(parameters)):
-            raise ValueError("Invalid parameters: must be finite.")
-        if np.any(parameters[..., 0] <= 0.0) or np.any(parameters[..., 1] <= 0.0):
-            raise ValueError("Invalid parameters: fx and fy must be positive.")
-        self._validate_extra_parameters(parameters[..., _LINEAR_COUNT:])
         parameters.setflags(write=False)
         object.__setattr__(self, "parameters", parameters)
+
+    @classmethod
+    def parameter_validity(cls, parameters: npt.ArrayLike) -> BoolArray:
+        """
+        Return whether each camera's parameters are valid for this model.
+
+        This checks what the constructor checks without raising, so a caller such
+        as an optimizer can test a step before building a model from it.
+
+        Parameters
+        ----------
+        parameters : array_like
+            Parameters with shape (..., P) in the order of ``parameter_names()``.
+
+        Returns
+        -------
+        BoolArray
+            Validity with the leading shape (...).
+
+        Raises
+        ------
+        ValueError
+            If the last axis does not match the parameter names.
+        """
+        array = np.asarray(parameters, dtype=np.float64)
+        expected = len(cls.parameter_names())
+        if array.ndim == 0 or array.shape[-1] != expected:
+            raise ValueError(
+                f"Invalid parameters for {cls.__name__}: must have shape (..., {expected}) "
+                + f"for {', '.join(cls.parameter_names())}, got shape {array.shape}."
+            )
+        with np.errstate(invalid="ignore"):
+            return (
+                np.all(np.isfinite(array), axis=-1)
+                & np.greater(array[..., 0], 0.0)
+                & np.greater(array[..., 1], 0.0)
+                & cls._extra_parameter_validity(array[..., _LINEAR_COUNT:])
+            )
 
     @classmethod
     def parameter_names(cls) -> tuple[str, ...]:
@@ -117,9 +154,10 @@ class CameraModel(ABC):
         )
         return cls(parameters=np.stack(arrays, axis=-1))
 
-    def _validate_extra_parameters(self, extra_parameters: FloatArray) -> None:
-        """Check the model's own parameters; subclasses raise ValueError when invalid."""
-        del extra_parameters
+    @classmethod
+    def _extra_parameter_validity(cls, extra_parameters: FloatArray) -> BoolArray:
+        """Return whether the model's own parameters (..., E) are valid, with shape (...)."""
+        return np.ones(extra_parameters.shape[:-1], dtype=np.bool_)
 
     @abstractmethod
     def _normalize(

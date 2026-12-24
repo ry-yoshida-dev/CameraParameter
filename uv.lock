@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-17T08:34:41.820097Z"
+exclude-newer = "2026-12-17T09:34:29.453991Z"
 exclude-newer-span = "P7D"
 
 [[package]]
@@ -96,7 +96,7 @@ wheels = [
 
 [[package]]
 name = "camera-parameter"
-version = "0.3.0"
+version = "0.3.1"
 source = { editable = "." }
 dependencies = [
     { name = "array-type" },

@@ -26,6 +26,9 @@ class UnifiedCameraModel(CameraModel):
     """
 
     EXTRA_PARAMETER_NAMES: ClassVar[tuple[str, ...]] = ("alpha", "beta")
+    EXTRA_PARAMETER_REQUIREMENT: ClassVar[str] = (
+        "alpha must lie in [0, 1] and beta must be positive"
+    )
 
     @classmethod
     def create(
@@ -69,13 +72,15 @@ class UnifiedCameraModel(CameraModel):
         )
 
     @override
-    def _validate_extra_parameters(self, extra_parameters: FloatArray) -> None:
+    @classmethod
+    def _extra_parameter_validity(cls, extra_parameters: FloatArray) -> BoolArray:
         alpha = extra_parameters[..., 0]
         beta = extra_parameters[..., 1]
-        if np.any(alpha < 0.0) or np.any(alpha > 1.0):
-            raise ValueError("Invalid alpha: must lie in [0, 1].")
-        if np.any(beta <= 0.0):
-            raise ValueError("Invalid beta: must be positive.")
+        return (
+            np.greater_equal(alpha, 0.0)
+            & np.less_equal(alpha, 1.0)
+            & np.greater(beta, 0.0)
+        )
 
     @override
     def _normalize(

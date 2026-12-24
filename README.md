@@ -24,6 +24,7 @@
 
 ## Changes
 
+- **0.3.1**: `CameraModel.parameter_validity` reports per camera, without raising, whether parameters are valid for a model.
 - **0.3.0**: `jacobians` takes `method` and `relative_step` as keyword-only arguments, and `CameraParameter.jacobians` returns `PosedProjectionJacobians` with rotation and translation blocks. Ray origins from `CameraModel.unproject` are read-only views.
 
 ## Installation

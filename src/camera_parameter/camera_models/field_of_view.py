@@ -27,6 +27,7 @@ class FieldOfViewCameraModel(CameraModel):
     """
 
     EXTRA_PARAMETER_NAMES: ClassVar[tuple[str, ...]] = ("omega",)
+    EXTRA_PARAMETER_REQUIREMENT: ClassVar[str] = "omega must lie in [0, π)"
 
     _LENS: ClassVar[DistortedProjection] = DistortedProjection(
         RayProjection.PERSPECTIVE,
@@ -65,10 +66,10 @@ class FieldOfViewCameraModel(CameraModel):
         )
 
     @override
-    def _validate_extra_parameters(self, extra_parameters: FloatArray) -> None:
+    @classmethod
+    def _extra_parameter_validity(cls, extra_parameters: FloatArray) -> BoolArray:
         omega = extra_parameters[..., 0]
-        if np.any(omega < 0.0) or np.any(omega >= np.pi):
-            raise ValueError("Invalid omega: must lie in [0, π).")
+        return np.greater_equal(omega, 0.0) & np.less(omega, np.pi)
 
     def distort(self, normalized: FloatArray) -> FloatArray:
         """

@@ -167,6 +167,26 @@ class TestParameters:
                 fx=1.0, fy=1.0, cx=0.0, cy=0.0, alpha=1.5, beta=1.0
             )
 
+    def test_parameter_validity_matches_the_constructor(self) -> None:
+        """parameter_validity flags, per camera, exactly what the constructor rejects."""
+        parameters = np.array(
+            [
+                [1.0, 1.0, 0.0, 0.0, 0.0, 0.5, 1.0],
+                [1.0, 1.0, 0.0, 0.0, 0.0, 1.5, 1.0],
+                [1.0, 1.0, 0.0, 0.0, 0.0, 0.5, 0.0],
+                [0.0, 1.0, 0.0, 0.0, 0.0, 0.5, 1.0],
+                [np.inf, 1.0, 0.0, 0.0, 0.0, 0.5, 1.0],
+            ]
+        )
+        validity = UnifiedCameraModel.parameter_validity(parameters)
+        np.testing.assert_array_equal(validity, [True, False, False, False, False])
+        _ = UnifiedCameraModel(parameters=parameters[:1])
+        for index in range(1, len(parameters)):
+            with pytest.raises(ValueError, match="Invalid parameters"):
+                _ = UnifiedCameraModel(parameters=parameters[index : index + 1])
+        with pytest.raises(ValueError, match="shape"):
+            _ = UnifiedCameraModel.parameter_validity(np.zeros(5))
+
     def test_scale_and_translate(self) -> None:
         """Scaling multiplies the linear parameters and translating shifts the principal point."""
         model = PinholeCameraModel.create(
