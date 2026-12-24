@@ -14,3 +14,6 @@ Pytest suite for the `camera_parameter` package.
 | [test_intrinsic.py](./test_intrinsic.py) | Validation, fields of view, resizing, cropping, pixel origins, sampling maps, COLMAP, and batches |
 | [test_extrinsic.py](./test_extrinsic.py) | Matrices, look-at, changes of basis and handedness, world transforms, relative poses, and batches |
 | [test_camera_parameter.py](./test_camera_parameter.py) | Projection, rays, projection matrix decomposition, and batches |
+| [test_projection_jacobians.py](./test_projection_jacobians.py) | Analytic derivatives against fourth-order differences, central differences, the optical axis, parameter bounds, and pose blocks |
+| [test_validity_domain.py](./test_validity_domain.py) | Fold-over and pole limits, 2D round trips, scale invariance, wild pixels, and batch independence |
+| [test_lens.py](./test_lens.py) | Ray projections, radial polynomials, distortions, and their inversion solvers |
