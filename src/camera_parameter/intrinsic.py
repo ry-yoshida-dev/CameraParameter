@@ -11,6 +11,7 @@ from array_type import BoolArray, FloatArray, IntegerArray
 from .camera_model import CameraModel
 from .pixel_origin import PixelOrigin
 from .projected_points import ProjectedPoints
+from .projection_jacobians import ProjectionJacobians
 from .rays import Rays
 
 if TYPE_CHECKING:
@@ -153,6 +154,28 @@ class Intrinsic(ABC, Generic[_CameraModelT]):
             If ``points`` does not have shape (..., M, 3).
         """
         return self.camera_model.project(points)
+
+    def jacobians(
+        self, points: npt.ArrayLike, relative_step: float = 1e-6
+    ) -> ProjectionJacobians:
+        """
+        Return the derivatives of ``project`` at points of the camera frame.
+
+        See ``CameraModel.jacobians``.
+
+        Parameters
+        ----------
+        points : array_like
+            Camera points with shape (..., M, 3).
+        relative_step : float, default 1e-6
+            Relative step of the differences.
+
+        Raises
+        ------
+        ValueError
+            If ``points`` does not have shape (..., M, 3) or the step is invalid.
+        """
+        return self.camera_model.jacobians(points, relative_step)
 
     def unproject(self, pixels: npt.ArrayLike) -> Rays:
         """

@@ -15,6 +15,7 @@ from .extrinsic import Extrinsic
 from .intrinsic import Intrinsic
 from .pixel_origin import PixelOrigin
 from .projected_points import ProjectedPoints
+from .projection_jacobians import ProjectionJacobians
 from .rays import Rays
 
 
@@ -82,6 +83,39 @@ class CameraParameter[I: Intrinsic[CameraModel], E: Extrinsic](ABC):
             If ``points`` does not have shape (..., M, 3).
         """
         return self.intrinsic.project(self.extrinsic.transform_points(points))
+
+    def jacobians(
+        self, points: npt.ArrayLike, relative_step: float = 1e-6
+    ) -> ProjectionJacobians:
+        """
+        Return the derivatives of ``project`` at world points.
+
+        The derivatives with respect to the points are taken in the world frame,
+        ``J_camera @ R``; those with respect to the camera model parameters are
+        those of ``CameraModel.jacobians`` at the camera points.
+
+        Parameters
+        ----------
+        points : array_like
+            World points with shape (..., M, 3).
+        relative_step : float, default 1e-6
+            Step of the differences relative to the distance of each point from the
+            camera center and to the magnitude of each parameter.
+
+        Raises
+        ------
+        ValueError
+            If ``points`` does not have shape (..., M, 3) or the step is invalid.
+        """
+        camera = self.intrinsic.jacobians(
+            self.extrinsic.transform_points(points), relative_step
+        )
+        return ProjectionJacobians(
+            points=camera.points
+            @ self.extrinsic.rotation_matrix[..., np.newaxis, :, :],
+            parameters=camera.parameters,
+            is_valid=camera.is_valid,
+        )
 
     def depths(self, points: npt.ArrayLike) -> FloatArray:
         """

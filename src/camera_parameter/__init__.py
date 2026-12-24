@@ -21,6 +21,7 @@ from .intrinsic import Intrinsic
 from .intrinsics import BatchIntrinsic, SingleIntrinsic
 from .pixel_origin import PixelOrigin
 from .projected_points import ProjectedPoints
+from .projection_jacobians import ProjectionJacobians
 from .rays import Rays
 
 __all__ = [
@@ -40,6 +41,7 @@ __all__ = [
     "PinholeCameraModel",
     "PixelOrigin",
     "ProjectedPoints",
+    "ProjectionJacobians",
     "RadTanThinPrismFisheyeCameraModel",
     "RadialTangentialCameraModel",
     "Rays",

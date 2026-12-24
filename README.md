@@ -7,6 +7,7 @@
 - **Intrinsics**: a camera model, the image size, and the pixel origin (OpenCV's pixel center or COLMAP's pixel corner). Resizing, cropping, and changing the origin keep the model consistent.
 - **Extrinsics**: the world-to-camera rotation and translation. The rotation is a [handedness-rotation](https://github.com/ry-yoshida-dev/HandednessRotation) rotation in any representation, tagged with the `CoordinateHandedness` of [cartesian-axis-3d](https://github.com/ry-yoshida-dev/CartesianAxis3D). Changes of basis flip that tag when they reflect the frames.
 - **Camera parameters**: projection, unprojection to world rays, and decomposition of projection matrices.
+- **Derivatives**: Jacobians of the projection with respect to points and camera model parameters, for bundle adjustment and uncertainty propagation. The intrinsic matrix and the pinhole model are differentiated exactly, and the other models by central differences.
 
 | Camera model | COLMAP models |
 | --- | --- |
@@ -61,6 +62,8 @@ camera = SingleCameraParameter(intrinsic=intrinsic, extrinsic=extrinsic)
 
 pixels = camera.project([[0.1, 0.2, 0.0]]).pixels
 rays = camera.unproject(pixels)  # world rays through the pixels
+# Derivatives: (1, 2, 3) for the point and (1, 2, 17) for the model parameters.
+jacobians = camera.jacobians([[0.1, 0.2, 0.0]])
 half = camera.resize((320, 240))
 
 # N cameras, vectorized.

@@ -65,3 +65,26 @@ class PinholeCameraModel(CameraModel):
     def _denormalize(self, normalized: FloatArray) -> tuple[FloatArray, BoolArray]:
         directions = self._camera_from_perspective(normalized)
         return directions, np.ones(directions.shape[:-1], dtype=np.bool_)
+
+    @override
+    def _normalized_jacobians(
+        self, points: FloatArray, relative_step: float
+    ) -> tuple[FloatArray, FloatArray, BoolArray]:
+        del relative_step
+        depth = points[..., 2]
+        is_valid = depth > 0.0
+        inverse_depth = 1.0 / np.where(is_valid, depth, 1.0)
+        zeros = np.zeros_like(depth)
+        point_derivatives = np.stack(
+            [
+                np.stack(
+                    [inverse_depth, zeros, -points[..., 0] * inverse_depth**2], axis=-1
+                ),
+                np.stack(
+                    [zeros, inverse_depth, -points[..., 1] * inverse_depth**2], axis=-1
+                ),
+            ],
+            axis=-2,
+        )
+        extra_derivatives = np.zeros((*depth.shape, 2, 0), dtype=np.float64)
+        return point_derivatives, extra_derivatives, is_valid

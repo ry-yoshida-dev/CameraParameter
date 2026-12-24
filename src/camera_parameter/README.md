@@ -8,7 +8,7 @@ Camera models, intrinsics, extrinsics, and full camera parameters, each for one 
 
 | Component | Description |
 | --------- | ----------- |
-| [camera_model.py](./camera_model.py) | `CameraModel`: parameters in one array, projection through normalized coordinates and the intrinsic matrix, resizing and shifting |
+| [camera_model.py](./camera_model.py) | `CameraModel`: parameters in one array, projection through normalized coordinates and the intrinsic matrix, its derivatives, resizing and shifting |
 | [camera_models/](./camera_models/README.md) | Concrete camera models, from pinhole to fisheye and panorama |
 | [colmap_camera_model.py](./colmap_camera_model.py) | `ColmapCameraModel`: COLMAP's models, ids, and parameter conversion |
 | [pixel_origin.py](./pixel_origin.py) | `PixelOrigin`: pixel center (OpenCV) or pixel corner (COLMAP) at coordinate 0 |
@@ -16,8 +16,9 @@ Camera models, intrinsics, extrinsics, and full camera parameters, each for one 
 | [intrinsics/](./intrinsics/README.md) | `SingleIntrinsic` and `BatchIntrinsic` |
 | [extrinsic.py](./extrinsic.py) | `Extrinsic`: world-to-camera pose, its matrices, changes of basis, and world transforms |
 | [extrinsics/](./extrinsics/README.md) | `SingleExtrinsic` and `BatchExtrinsic` |
-| [camera_parameter.py](./camera_parameter.py) | `CameraParameter`: intrinsics with extrinsics, projection, rays, and projection matrices |
+| [camera_parameter.py](./camera_parameter.py) | `CameraParameter`: intrinsics with extrinsics, projection and its derivatives, rays, and projection matrices |
 | [camera_parameters/](./camera_parameters/README.md) | `SingleCameraParameter` and `BatchCameraParameter` |
 | [projected_points.py](./projected_points.py) | `ProjectedPoints`: pixels and their validity |
+| [projection_jacobians.py](./projection_jacobians.py) | `ProjectionJacobians`: derivatives of pixels with respect to points and camera model parameters |
 | [rays.py](./rays.py) | `Rays`: origins, unit directions, and their validity |
 | [py.typed](./py.typed) | Marker declaring the package as typed for static analysers |
