@@ -15,7 +15,7 @@ _STEP_TOLERANCE = 4.0 * float(np.finfo(np.float64).eps)
 
 
 @dataclass(frozen=True)
-class RadiusInversion:
+class RadiusInverter:
     """
     Safeguarded Newton solver for an increasing radial map on ``[0, upper]``.
 

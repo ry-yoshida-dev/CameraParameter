@@ -7,8 +7,8 @@ import numpy as np
 from array_type import BoolArray, FloatArray
 
 from .distortion_derivatives import DistortionDerivatives
-from .distortion_inversion import DistortionInversion
-from .radius_inversion import RadiusInversion
+from .distortion_inverter import DistortionInverter
+from .radius_inverter import RadiusInverter
 
 
 class Distortion(ABC):
@@ -29,15 +29,15 @@ class Distortion(ABC):
     derivatives, and override ``undistort`` when a closed form exists.
     """
 
-    RADIUS_INVERSION: ClassVar[RadiusInversion] = RadiusInversion()
+    RADIUS_INVERTER: ClassVar[RadiusInverter] = RadiusInverter()
     """Solver of the radial part, exact where every other term vanishes."""
 
-    INITIAL_RADIUS_INVERSION: ClassVar[RadiusInversion] = RadiusInversion(
+    INITIAL_RADIUS_INVERTER: ClassVar[RadiusInverter] = RadiusInverter(
         step_tolerance=1e-8
     )
     """Coarser solver of the radial part, for the initial guess of the 2D solver."""
 
-    DISTORTION_INVERSION: ClassVar[DistortionInversion] = DistortionInversion()
+    DISTORTION_INVERTER: ClassVar[DistortionInverter] = DistortionInverter()
     """Solver of the full distortion where it has terms that are not radial."""
 
     @abstractmethod
@@ -188,12 +188,10 @@ class Distortion(ABC):
         is_refined = self.has_non_radial_terms(coefficients)
         # Newton's quadratic convergence makes a radius accurate to 1e-8 as good a
         # start as an exact one wherever the 2D solver refines every point.
-        radius_inversion = (
-            self.INITIAL_RADIUS_INVERSION
-            if np.all(is_refined)
-            else self.RADIUS_INVERSION
+        radius_inverter = (
+            self.INITIAL_RADIUS_INVERTER if np.all(is_refined) else self.RADIUS_INVERTER
         )
-        radius, is_valid = radius_inversion.solve(
+        radius, is_valid = radius_inverter.solve(
             self.radial_map, distorted_radius, coefficients, radius_limit
         )
         is_off_center = distorted_radius > 0.0
@@ -202,7 +200,7 @@ class Distortion(ABC):
         if not np.any(is_refined):
             return undistorted, is_valid
         is_refined = np.broadcast_to(is_refined, is_valid.shape)
-        refined, is_refined_valid = self.DISTORTION_INVERSION.solve(
+        refined, is_refined_valid = self.DISTORTION_INVERTER.solve(
             self.distort,
             self.jacobian,
             distorted,

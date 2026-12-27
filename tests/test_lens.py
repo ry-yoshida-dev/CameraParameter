@@ -10,10 +10,10 @@ from array_type import FloatArray
 
 from camera_parameter import FieldOfViewCameraModel
 from camera_parameter.lens import (
-    DistortionInversion,
+    DistortionInverter,
     RadialPolynomial,
     RadialTangentialDistortion,
-    RadiusInversion,
+    RadiusInverter,
     RayProjection,
 )
 
@@ -123,10 +123,10 @@ def _cubic(radius: FloatArray, parameters: FloatArray) -> tuple[FloatArray, Floa
     return radius + coefficient * radius**3, 1.0 + 3.0 * coefficient * radius**2
 
 
-class TestRadiusInversion:
+class TestRadiusInverter:
     def test_solves_increasing_map(self) -> None:
         targets = np.array([0.0, 1e-9, 0.5, 2.0, 1e6])
-        radii, is_valid = RadiusInversion().solve(
+        radii, is_valid = RadiusInverter().solve(
             _cubic, targets, np.array([[1.0]]), np.array([np.inf])
         )
         assert np.all(is_valid)
@@ -136,14 +136,14 @@ class TestRadiusInversion:
     def test_rejects_targets_beyond_the_monotone_domain(self) -> None:
         """r - r³/3 increases up to r = 1, where it reaches 2/3."""
         targets = np.array([0.5, 2.0 / 3.0 - 1e-6, 0.7, np.nan])
-        radii, is_valid = RadiusInversion().solve(
+        radii, is_valid = RadiusInverter().solve(
             _cubic, targets, np.array([[-1.0 / 3.0]]), np.array([1.0])
         )
         np.testing.assert_array_equal(is_valid, [True, True, False, False])
         assert np.all(radii[:2] <= 1.0)
 
 
-class TestDistortionInversion:
+class TestDistortionInverter:
     def test_solves_tangential_distortion(self) -> None:
         distortion = RadialTangentialDistortion.from_names(
             ("k1", "p1", "p2"), numerator=("k1",), tangential=("p1", "p2")
@@ -151,7 +151,7 @@ class TestDistortionInversion:
         parameters = np.array([[0.1, 0.02, -0.03]])
         coordinates = np.array([[0.3, -0.2], [0.0, 0.0], [-0.5, 0.4]])
         targets = distortion.distort(coordinates, parameters)
-        solutions, is_valid = DistortionInversion().solve(
+        solutions, is_valid = DistortionInverter().solve(
             distortion.distort,
             distortion.jacobian,
             targets,

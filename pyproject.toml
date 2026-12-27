@@ -24,7 +24,7 @@ dependencies = [
     "numpy>=2.2",
     "array-type>=0.1.0",
     "cartesian-axis-3d>=0.0.1",
-    "rotation>=0.1.0",
+    "rotation>=0.4.0",
     "handedness-rotation>=0.1.1",
 ]
 

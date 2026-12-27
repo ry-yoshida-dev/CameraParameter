@@ -8,7 +8,7 @@ import numpy.typing as npt
 from array_type import FloatArray
 from cartesian_axis import CoordinateHandedness
 from handedness_rotation import HandednessMismatchError
-from rotation import RotationMatrix, SpecialOrthogonalMatrix
+from rotation import RotationMatrix, SpecialOrthogonalAlgebra
 
 _ORTHOGONALITY_TOLERANCE = 1e-6
 
@@ -175,8 +175,8 @@ class Extrinsic(ABC):
         """
         world = self._as_basis(world_basis)
         camera = self._as_basis(camera_basis)
-        world_reflects = SpecialOrthogonalMatrix.determinants(world) < 0.0
-        camera_reflects = SpecialOrthogonalMatrix.determinants(camera) < 0.0
+        world_reflects = SpecialOrthogonalAlgebra.determinants(world) < 0.0
+        camera_reflects = SpecialOrthogonalAlgebra.determinants(camera) < 0.0
         if not np.array_equal(world_reflects, camera_reflects):
             raise ValueError(
                 "Invalid bases: the world and camera bases must both keep or both flip handedness."

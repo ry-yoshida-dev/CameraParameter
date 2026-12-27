@@ -21,7 +21,7 @@ _BOUNDARY_MARGIN = 4.0 * float(np.finfo(np.float64).eps)
 
 
 @dataclass(frozen=True)
-class DistortionInversion:
+class DistortionInverter:
     """
     Damped Newton solver for a two-dimensional distortion with an analytic Jacobian.
 
@@ -234,7 +234,7 @@ class DistortionInversion:
         step and stalls at once, instead of creeping along the boundary.
         """
         is_outside = (
-            DistortionInversion._squared_lengths(coordinates + step) > squared_limit
+            DistortionInverter._squared_lengths(coordinates + step) > squared_limit
         )
         if not np.any(is_outside):
             return step
@@ -242,10 +242,10 @@ class DistortionInversion:
         start = coordinates[outside]
         direction = step[outside]
         # Smallest positive root of |start + t·direction|² = limit², written without cancellation.
-        quadratic = DistortionInversion._squared_lengths(direction)
+        quadratic = DistortionInverter._squared_lengths(direction)
         half_linear = start[:, 0] * direction[:, 0] + start[:, 1] * direction[:, 1]
         constant = np.minimum(
-            DistortionInversion._squared_lengths(start) - squared_limit[outside], 0.0
+            DistortionInverter._squared_lengths(start) - squared_limit[outside], 0.0
         )
         root = np.sqrt(half_linear * half_linear - quadratic * constant)
         with np.errstate(divide="ignore", invalid="ignore"):

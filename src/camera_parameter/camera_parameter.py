@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 from array_type import FloatArray
 from cartesian_axis import CoordinateHandedness
-from rotation import SpecialOrthogonalMatrix
+from rotation import SpecialOrthogonalAlgebra
 
 from .camera_model import CameraModel
 from .derivative_method import DerivativeMethod
@@ -271,10 +271,10 @@ class CameraParameter[I: Intrinsic[CameraModel], E: Extrinsic](ABC):
                 f"Invalid projection matrix: must have shape (..., 3, 4), got shape {matrices.shape}."
             )
         block = matrices[..., :3]
-        if np.any(np.isclose(SpecialOrthogonalMatrix.determinants(block), 0.0)):
+        if np.any(np.isclose(SpecialOrthogonalAlgebra.determinants(block), 0.0)):
             raise ValueError("Invalid projection matrix: the 3x3 block is singular.")
         matrices = np.where(
-            (SpecialOrthogonalMatrix.determinants(block) < 0.0)[
+            (SpecialOrthogonalAlgebra.determinants(block) < 0.0)[
                 ..., np.newaxis, np.newaxis
             ],
             -matrices,
