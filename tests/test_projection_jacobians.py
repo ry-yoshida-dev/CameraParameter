@@ -14,6 +14,7 @@ from camera_parameter import (
     CoordinateHandedness,
     DerivativeMethod,
     DivisionCameraModel,
+    EquirectangularCameraModel,
     FieldOfViewCameraModel,
     KannalaBrandtCameraModel,
     PixelOrigin,
@@ -271,6 +272,17 @@ class TestAnalyticDerivatives:
             [[0.1, 0.2, 1.0], [0.1, 0.2, -1.0]]
         )
         np.testing.assert_array_equal(jacobians.is_valid, [True, False])
+
+    def test_central_differences_across_the_seam_of_a_panorama(self) -> None:
+        """A step from one image edge to the other is short, not a turn."""
+        model = EquirectangularCameraModel.from_image_size(width=2000, height=1000)
+        points = [[0.0, 0.5, -5.0], [1e-7, 0.5, -5.0], [-1e-7, -2.0, -5.0]]
+        differences = model.jacobians(
+            points, method=DerivativeMethod.CENTRAL_DIFFERENCE
+        )
+        np.testing.assert_allclose(
+            differences.points, model.jacobians(points).points, rtol=1e-7, atol=1e-6
+        )
 
     @pytest.mark.parametrize("step", [0.0, -1e-6, float("nan")])
     def test_rejects_invalid_step(

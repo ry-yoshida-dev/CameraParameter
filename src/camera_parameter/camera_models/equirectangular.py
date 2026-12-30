@@ -113,6 +113,13 @@ class EquirectangularCameraModel(CameraModel):
         )
 
     @override
+    def _normalized_difference(self, plus: FloatArray, minus: FloatArray) -> FloatArray:
+        # Close directions on either side of the seam have longitudes a turn apart.
+        difference = plus - minus
+        difference[..., 0] -= 2.0 * np.pi * np.round(difference[..., 0] / (2.0 * np.pi))
+        return difference
+
+    @override
     def _denormalize(
         self, normalized: FloatArray, coefficients: FloatArray
     ) -> tuple[FloatArray, BoolArray]:

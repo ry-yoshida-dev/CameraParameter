@@ -508,7 +508,7 @@ class CameraModel(ABC):
             plus, is_plus_valid = self._normalize(shifted, coefficients)
             shifted[..., axis] = points[..., axis] - steps
             minus, is_minus_valid = self._normalize(shifted, coefficients)
-            point_derivatives[..., axis] = (plus - minus) / (
+            point_derivatives[..., axis] = self._normalized_difference(plus, minus) / (
                 2.0 * steps[..., np.newaxis]
             )
             is_valid = is_valid & is_plus_valid & is_minus_valid
@@ -531,6 +531,10 @@ class CameraModel(ABC):
             parameters=parameter_derivatives,
             is_valid=is_valid,
         )
+
+    def _normalized_difference(self, plus: FloatArray, minus: FloatArray) -> FloatArray:
+        """Return the change between normalized coordinates of close directions."""
+        return plus - minus
 
     def _pixels_from_normalized(self, normalized: FloatArray) -> FloatArray:
         x = normalized[..., 0]
