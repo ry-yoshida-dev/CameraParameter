@@ -71,7 +71,9 @@ class RadiusInverter:
         """
         is_bounded = np.isfinite(upper)
         upper_value, _ = radial_map(np.where(is_bounded, upper, 0.0), parameters)
-        upper_value = np.where(is_bounded, upper_value, np.inf)
+        # A map increasing from 0 is positive at the end of its domain, so any other
+        # value means that rounding put ``upper`` on or just past a pole.
+        upper_value = np.where(is_bounded & (upper_value > 0.0), upper_value, np.inf)
         shape = np.broadcast_shapes(targets.shape, parameters.shape[:-1], upper.shape)
         all_targets = np.broadcast_to(targets, shape).ravel()
         all_upper = np.broadcast_to(upper, shape).ravel()

@@ -177,7 +177,7 @@ class Extrinsic(ABC):
         camera = self._as_basis(camera_basis)
         world_reflects = SpecialOrthogonalAlgebra.determinants(world) < 0.0
         camera_reflects = SpecialOrthogonalAlgebra.determinants(camera) < 0.0
-        if not np.array_equal(world_reflects, camera_reflects):
+        if np.any(np.not_equal(world_reflects, camera_reflects)):
             raise ValueError(
                 "Invalid bases: the world and camera bases must both keep or both flip handedness."
             )
@@ -243,7 +243,7 @@ class Extrinsic(ABC):
         Parameters
         ----------
         other : Extrinsic
-            Pose with the same handedness, and a leading shape that broadcasts.
+            Pose with the same handedness: a single pose, or a batch as long as this one.
 
         Raises
         ------

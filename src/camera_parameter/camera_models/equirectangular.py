@@ -9,6 +9,9 @@ from array_type import BoolArray, FloatArray
 from ..camera_model import CameraModel
 from ..lens import NormalizedDerivatives
 
+# Converting the top and bottom image edges to latitudes may round them past the poles.
+_LATITUDE_TOLERANCE = 1e-12
+
 
 class EquirectangularCameraModel(CameraModel):
     """
@@ -121,4 +124,4 @@ class EquirectangularCameraModel(CameraModel):
         directions[..., 0] = cos_latitude * np.sin(longitude)
         directions[..., 1] = -np.sin(latitude)
         directions[..., 2] = cos_latitude * np.cos(longitude)
-        return directions, np.abs(latitude) <= np.pi / 2.0
+        return directions, np.abs(latitude) <= np.pi / 2.0 + _LATITUDE_TOLERANCE

@@ -11,6 +11,7 @@ from camera_parameter import (
     BatchIntrinsic,
     CameraModel,
     ColmapCameraModel,
+    EquirectangularCameraModel,
     KannalaBrandtCameraModel,
     PinholeCameraModel,
     PixelOrigin,
@@ -32,6 +33,8 @@ def _pinhole(
 class TestValidation:
     def test_rejects_invalid_image_sizes(self) -> None:
         """Image sizes must be positive integers of shape (2,) for one camera."""
+        with pytest.raises(ValueError, match="integers"):
+            _ = SingleIntrinsic.image_size_array([np.inf, 480.0])
         model = PinholeCameraModel.create(fx=1.0, fy=1.0, cx=0.0, cy=0.0)
         for size, message in (
             ([640.5, 480], "integers"),
@@ -89,6 +92,36 @@ class TestFieldOfView:
             pixel_origin=PixelOrigin.CORNER,
         )
         np.testing.assert_allclose(intrinsic.field_of_view, [math.radians(200.0)] * 2)
+
+    def test_crop_beside_the_principal_point(self) -> None:
+        """A crop sees the difference of the angles of its edges, not their sum."""
+        cropped = _pinhole().crop((480, 0), (160, 480))
+        fx = float(cropped.camera_model.fx)
+        np.testing.assert_allclose(
+            cropped.field_of_view[:1], [math.atan(320.0 / fx) - math.atan(160.0 / fx)]
+        )
+        panorama = SingleIntrinsic(
+            camera_model=EquirectangularCameraModel.from_image_size(
+                width=4096, height=2048
+            ),
+            image_size=np.array([4096, 2048]),
+            pixel_origin=PixelOrigin.CORNER,
+        )
+        np.testing.assert_allclose(
+            panorama.crop((3072, 1536), (1024, 512)).field_of_view,
+            [math.pi / 2.0, math.pi / 4.0],
+        )
+
+    def test_edges_outside_the_model_domain_are_nan(self) -> None:
+        """No angle is reported for an edge that no ray reaches."""
+        intrinsic = SingleIntrinsic(
+            camera_model=RadialTangentialCameraModel.create(
+                fx=300.0, fy=300.0, cx=320.0, cy=240.0, k1=-0.2
+            ),
+            image_size=np.array([640, 480]),
+            pixel_origin=PixelOrigin.CORNER,
+        )
+        assert np.isnan(intrinsic.field_of_view).tolist() == [True, False]
 
     def test_rejects_invalid_angles(self) -> None:
         """Fields of view outside (0, π) are rejected."""

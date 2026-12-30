@@ -134,6 +134,21 @@ class TestProjectionMatrix:
             restored.intrinsic.matrix, batch.intrinsic.matrix, atol=1e-9
         )
 
+    @pytest.mark.parametrize("scale", [1e-9, -1e-6, 1e6])
+    def test_decomposition_ignores_the_scale(self, scale: float) -> None:
+        """The scale of a projection matrix is arbitrary, however small."""
+        camera = _camera()
+        restored = SingleCameraParameter.from_projection_matrix(
+            scale * camera.projection_matrix,
+            (640, 480),
+            PixelOrigin.CENTER,
+            RotationMatrix,
+            RIGHT,
+        )
+        np.testing.assert_allclose(
+            restored.projection_matrix, camera.projection_matrix, atol=1e-9
+        )
+
     def test_rejects_singular_matrix(self) -> None:
         """A singular 3x3 block cannot be decomposed."""
         with pytest.raises(ValueError, match="singular"):
@@ -157,6 +172,14 @@ class TestBatch:
             )
         paired = batch.project(np.stack([world_points] * 3))
         np.testing.assert_allclose(paired.pixels, shared.pixels)
+
+    def test_empty_batch(self, world_points: FloatArray) -> None:
+        """An empty selection of cameras projects and differentiates to empty arrays."""
+        batch = BatchCameraParameter.from_cameras([_camera()], RotationMatrices)[:0]
+        assert batch.project(world_points).pixels.shape == (0, 20, 2)
+        jacobians = batch.jacobians(world_points)
+        assert jacobians.points.shape == (0, 20, 2, 3)
+        assert jacobians.rotation.shape == (0, 20, 2, 3)
 
     def test_index_and_iterate(self) -> None:
         """Indexing returns single cameras and sub-batches."""

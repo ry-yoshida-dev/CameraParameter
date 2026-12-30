@@ -115,6 +115,17 @@ class TestAnalyticDerivatives:
         assert _relative_error(differences.points, analytic.points) < 1e-8
         assert _relative_error(differences.parameters, analytic.parameters) < 1e-7
 
+    def test_central_differences_follow_the_scale_of_the_points(
+        self, camera_model: CameraModel, camera_points: FloatArray
+    ) -> None:
+        """Steps are relative, so points close to the camera are differenced as well."""
+        points = 1e-6 * camera_points
+        analytic = camera_model.jacobians(points)
+        differences = camera_model.jacobians(
+            points, method=DerivativeMethod.CENTRAL_DIFFERENCE
+        )
+        assert _relative_error(differences.points, analytic.points) < 1e-7
+
     def test_on_axis_points(self, camera_model: CameraModel) -> None:
         """Points on the optical axis have exact, finite derivatives."""
         points = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 2.5], [1e-12, -1e-12, 1.0]])

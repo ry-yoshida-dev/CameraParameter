@@ -24,6 +24,7 @@
 
 ## Changes
 
+- **Unreleased**: `field_of_view` is right where the principal point lies outside the image, and NaN where an edge lies outside the model's domain. Fixed: unprojection of rational distortions with a pole, `change_basis` with one basis per camera, projection matrices of small scale, the edges of panoramas, derivatives of an empty batch, and central differences at points close to the camera.
 - **0.3.1**: `CameraModel.parameter_validity` reports per camera, without raising, whether parameters are valid for a model.
 - **0.3.0**: `jacobians` takes `method` and `relative_step` as keyword-only arguments, and `CameraParameter.jacobians` returns `PosedProjectionJacobians` with rotation and translation blocks. Ray origins from `CameraModel.unproject` are read-only views.
 

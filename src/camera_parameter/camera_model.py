@@ -352,8 +352,8 @@ class CameraModel(ABC):
             How the map to normalized coordinates is differentiated.
         relative_step : float, default 1e-6
             Step of the central differences relative to the distance of each point
-            from the camera center and to the magnitude of each parameter, and
-            absolute below unit magnitude. Only ``CENTRAL_DIFFERENCE`` uses it.
+            from the camera center and to the magnitude of each parameter, absolute
+            for parameters below unit magnitude. Only ``CENTRAL_DIFFERENCE`` uses it.
 
         Returns
         -------
@@ -500,7 +500,7 @@ class CameraModel(ABC):
         coefficients = self._coefficients
         normalized, is_valid = self._normalize(points, coefficients)
         shape = normalized.shape[:-1]
-        steps = relative_step * np.maximum(np.linalg.norm(points, axis=-1), 1.0)
+        steps = relative_step * np.linalg.norm(points, axis=-1)
         point_derivatives = np.empty((*shape, 2, 3), dtype=np.float64)
         for axis in range(3):
             shifted = np.array(points)

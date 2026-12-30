@@ -19,6 +19,8 @@ from .posed_projection_jacobians import PosedProjectionJacobians
 from .projected_points import ProjectedPoints
 from .rays import Rays
 
+_SINGULARITY_TOLERANCE = 16.0 * float(np.finfo(np.float64).eps)
+
 
 @dataclass(frozen=True, eq=False)
 class CameraParameter[I: Intrinsic[CameraModel], E: Extrinsic](ABC):
@@ -127,7 +129,7 @@ class CameraParameter[I: Intrinsic[CameraModel], E: Extrinsic](ABC):
         camera_points = camera.points
         leading = camera_points.shape[:-2]
         world_points = (
-            camera_points.reshape((*leading[:-1], -1, 3)) @ rotation_matrix
+            camera_points.reshape((*leading[:-1], 2 * leading[-1], 3)) @ rotation_matrix
         ).reshape(camera_points.shape)
         # Row i of J·(-[v]×) is v × J_i, for v = R·X.
         v_x = rotated[..., 0, np.newaxis]
@@ -271,14 +273,14 @@ class CameraParameter[I: Intrinsic[CameraModel], E: Extrinsic](ABC):
                 f"Invalid projection matrix: must have shape (..., 3, 4), got shape {matrices.shape}."
             )
         block = matrices[..., :3]
-        if np.any(np.isclose(SpecialOrthogonalAlgebra.determinants(block), 0.0)):
+        determinants = SpecialOrthogonalAlgebra.determinants(block)
+        # P has an arbitrary scale, so the determinant is judged against its bound,
+        # the product of the row lengths.
+        bounds = np.prod(np.linalg.norm(block, axis=-1), axis=-1)
+        if not np.all(np.abs(determinants) > _SINGULARITY_TOLERANCE * bounds):
             raise ValueError("Invalid projection matrix: the 3x3 block is singular.")
         matrices = np.where(
-            (SpecialOrthogonalAlgebra.determinants(block) < 0.0)[
-                ..., np.newaxis, np.newaxis
-            ],
-            -matrices,
-            matrices,
+            (determinants < 0.0)[..., np.newaxis, np.newaxis], -matrices, matrices
         )
         block = matrices[..., :3]
         flip = np.eye(3)[::-1]

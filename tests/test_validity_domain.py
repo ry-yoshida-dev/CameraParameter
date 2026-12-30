@@ -142,6 +142,33 @@ class TestRadialFold:
         projected = model.project([[0.9, 0.0, 1.0], [1.1, 0.0, 1.0]])
         np.testing.assert_array_equal(projected.is_valid, [True, False])
 
+    @pytest.mark.parametrize("name", ["k4", "k5", "k6"])
+    def test_unprojection_up_to_a_rounded_pole(self, name: str) -> None:
+        """Pixels unproject whichever side of the pole its rounded radius lies on."""
+        coefficients = -np.linspace(0.01, 1.0, 1000)
+        model = RadialTangentialCameraModel.create(**_BASE, **{name: coefficients})
+        points = np.array([[0.1, -0.2, 1.0], [0.6, 0.6, 1.0]])
+        rays = model.unproject(model.project(points).pixels)
+        assert np.all(rays.is_valid)
+        np.testing.assert_allclose(
+            rays.directions[..., :2] / rays.directions[..., 2:],
+            np.broadcast_to(points[:, :2], (1000, 2, 2)),
+            rtol=1e-9,
+        )
+
+    def test_panorama_includes_its_top_and_bottom_edges(self) -> None:
+        """The poles project onto the image edges, whose pixels unproject to them."""
+        height = np.arange(2, 2000)
+        model = EquirectangularCameraModel.from_image_size(
+            width=2 * height, height=height
+        )
+        poles = np.array([[0.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
+        rays = model.unproject(model.project(poles).pixels)
+        assert np.all(rays.is_valid)
+        np.testing.assert_allclose(
+            rays.directions, np.broadcast_to(poles, (1998, 2, 3)), atol=1e-12
+        )
+
     @pytest.mark.parametrize(
         "model",
         [

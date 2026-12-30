@@ -82,7 +82,7 @@ class Intrinsic(ABC, Generic[_CameraModelT]):
         size = np.asarray(image_size)
         if not (
             np.issubdtype(size.dtype, np.integer)
-            or np.array_equal(size, np.round(size))
+            or (np.all(np.isfinite(size)) and np.array_equal(size, np.round(size)))
         ):
             raise ValueError("Invalid image size: must be integers.")
         if np.any(size <= 0):
@@ -113,8 +113,10 @@ class Intrinsic(ABC, Generic[_CameraModelT]):
         """
         Return the horizontal and vertical fields of view in radians, with shape (..., 2).
 
-        Each is the angle swept from one image edge to the opposite one through the
-        principal point, so it may exceed π for fisheye and panoramic models.
+        Each is the angle between opposite image edges along the pixel row or column
+        of the principal point, so it may exceed π for fisheye and panoramic models.
+        The principal point may lie outside the image, as after a crop. The angle is
+        NaN where an edge lies outside the domain of the camera model.
         """
         corner = self.pixel_origin.corner_offset
         cx = self.camera_model.cx
@@ -131,13 +133,22 @@ class Intrinsic(ABC, Generic[_CameraModelT]):
             ],
             axis=-2,
         )
-        directions = self.camera_model.unproject(pixels).directions
-        axis = directions[..., 0:1, :]
-        angles = np.arccos(
-            np.clip(np.sum(directions[..., 1:, :] * axis, axis=-1), -1.0, 1.0)
+        rays = self.camera_model.unproject(pixels)
+        axis = rays.directions[..., 0:1, :]
+        cosines = np.sum(rays.directions[..., 1:, :] * axis, axis=-1)
+        angles = np.where(
+            rays.is_valid[..., 1:], np.arccos(np.clip(cosines, -1.0, 1.0)), np.nan
         )
+        # An edge on the far side of the principal point counts against the other one.
+        sides = np.sign(
+            np.stack(
+                [cx - corner, corner + width - cx, cy - corner, corner + height - cy],
+                axis=-1,
+            )
+        )
+        signed = sides * angles
         return np.stack(
-            [angles[..., 0] + angles[..., 1], angles[..., 2] + angles[..., 3]], axis=-1
+            [signed[..., 0] + signed[..., 1], signed[..., 2] + signed[..., 3]], axis=-1
         )
 
     def project(self, points: npt.ArrayLike) -> ProjectedPoints:

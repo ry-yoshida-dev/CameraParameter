@@ -224,6 +224,28 @@ class TestBatch:
         )
         np.testing.assert_allclose(restored.matrix, batch.matrix, atol=1e-12)
 
+    def test_change_basis_with_one_basis_per_pose(
+        self, world_points: FloatArray
+    ) -> None:
+        """Each pose takes its own basis, alone or with a basis shared by all."""
+        batch = BatchExtrinsic.from_extrinsics(
+            [_random_extrinsic(seed) for seed in range(2)], Quaternions, RIGHT
+        )
+        bases = np.stack([OPENCV_TO_OPENGL, np.eye(3)])
+        world = np.diag([-1.0, -1.0, 1.0])
+        expected = batch.transform_points(world_points) @ bases
+        np.testing.assert_allclose(
+            batch.change_basis(camera_basis=bases).transform_points(world_points),
+            expected,
+            atol=1e-12,
+        )
+        converted = batch.change_basis(world_basis=world, camera_basis=bases)
+        np.testing.assert_allclose(
+            converted.transform_points(world_points @ world), expected, atol=1e-12
+        )
+        with pytest.raises(ValueError, match="both"):
+            _ = batch.change_basis(camera_basis=-bases)
+
     def test_batch_change_basis_and_handedness(self) -> None:
         """A batch reflects every pose and rejects poses of another handedness."""
         batch = BatchExtrinsic.from_extrinsics(
