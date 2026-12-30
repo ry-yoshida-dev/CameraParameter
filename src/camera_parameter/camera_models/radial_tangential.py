@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-from functools import cached_property
-from typing import ClassVar, Self, override
+from typing import ClassVar, Self
 
 import numpy as np
 import numpy.typing as npt
-from array_type import BoolArray, FloatArray
+from array_type import FloatArray
 
-from ..camera_model import CameraModel
+from ..distorted_camera_model import DistortedCameraModel
 from ..lens import (
     DistortedProjection,
-    NormalizedDerivatives,
     RadialTangentialDistortion,
     RayProjection,
 )
@@ -18,7 +16,7 @@ from ..lens import (
 _OPENCV_COEFFICIENT_COUNTS = (4, 5, 8, 12, 14)
 
 
-class RadialTangentialCameraModel(CameraModel):
+class RadialTangentialCameraModel(DistortedCameraModel):
     """
     Perspective projection with OpenCV's rational radial, tangential, and thin prism distortion.
 
@@ -175,42 +173,3 @@ class RadialTangentialCameraModel(CameraModel):
     def opencv_distortion_coefficients(self) -> FloatArray:
         """Return the 12 distortion coefficients in OpenCV's order, with shape (..., 12)."""
         return self.extra_parameters
-
-    def distort(self, normalized: FloatArray) -> FloatArray:
-        """
-        Apply the distortion to normalized coordinates.
-
-        Parameters
-        ----------
-        normalized : FloatArray
-            Undistorted normalized coordinates with shape (..., M, 2).
-
-        Returns
-        -------
-        FloatArray
-            Distorted coordinates with shape (..., M, 2).
-        """
-        return self._LENS.distortion.distort(normalized, self._coefficients)
-
-    @cached_property
-    def _radius_limit(self) -> FloatArray:
-        """Return the radius limit of the invertible domain with shape (..., 1)."""
-        return self._LENS.radius_limit(self.extra_parameters)[..., np.newaxis]
-
-    @override
-    def _normalize(
-        self, points: FloatArray, coefficients: FloatArray
-    ) -> tuple[FloatArray, BoolArray]:
-        return self._LENS.normalize(points, coefficients, self._radius_limit)
-
-    @override
-    def _differentiate(
-        self, points: FloatArray, coefficients: FloatArray
-    ) -> NormalizedDerivatives:
-        return self._LENS.differentiate(points, coefficients, self._radius_limit)
-
-    @override
-    def _denormalize(
-        self, normalized: FloatArray, coefficients: FloatArray
-    ) -> tuple[FloatArray, BoolArray]:
-        return self._LENS.denormalize(normalized, coefficients, self._radius_limit)

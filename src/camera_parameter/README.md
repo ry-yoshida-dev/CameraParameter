@@ -10,6 +10,7 @@ Camera models, intrinsics, extrinsics, and full camera parameters, each for one 
 | --------- | ----------- |
 | [camera_model.py](./camera_model.py) | `CameraModel`: parameters in one array, projection through normalized coordinates and the intrinsic matrix, its exact or finite-difference derivatives, resizing and shifting |
 | [camera_models/](./camera_models/README.md) | Concrete camera models, from pinhole to fisheye and panorama |
+| [distorted_camera_model.py](./distorted_camera_model.py) | `DistortedCameraModel`: base of the camera models that distort the coordinates of a ray projection |
 | [derivative_method.py](./derivative_method.py) | `DerivativeMethod`: exact analytic derivatives or central differences |
 | [lens/](./lens/README.md) | Ray projections, distortions as pure functions of a parameter array, and their inversion |
 | [colmap_camera_model.py](./colmap_camera_model.py) | `ColmapCameraModel`: COLMAP's models, ids, and parameter conversion |
